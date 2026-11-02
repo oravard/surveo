@@ -2,5 +2,7 @@
 
 /**
  * Miniature de l'écran d'un poste, en JPEG codé en base 64 (AFF-4).
+ * L'image d'une diffusion, plus grande, passe par le protocole `cast`
+ * de l'application.
  */
 export type Thumb = { member: string, data: string, };

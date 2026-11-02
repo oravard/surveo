@@ -129,7 +129,7 @@ impl Engine {
         Ok(n)
     }
 
-    fn save_library(&mut self) {
+    pub(super) fn save_library(&mut self) {
         if let Err(e) = self.store.save_library(&self.library) {
             log::error!("enregistrement de la bibliothèque impossible : {e:#}");
             self.notice("La bibliothèque n'a pas pu être enregistrée", Some(format!("{e:#}")), true);
@@ -201,19 +201,22 @@ impl Engine {
 
     /// Envoie à chaque poste visé sa commande, avec un retour poste par
     /// poste ; un poste absent la recevra à son retour (RETOUR-2).
-    fn send_peda(&mut self, label: String, targets: Vec<MemberId>, now: u64, cmd: impl Fn(&Engine, &str) -> Option<Command>) {
+    pub(super) fn send_peda(&mut self, label: String, targets: Vec<MemberId>, now: u64, cmd: impl Fn(&Engine, &str) -> Option<Command>) -> Vec<(u64, MemberId)> {
         let mut p = Pending::new(label, now + ACK_TIMEOUT_MS);
         p.deferred = true;
+        let mut sent = vec![];
         for m in targets {
             match cmd(self, &m) {
                 Some(c) if self.online.contains_key(&m) => {
                     let id = self.send(Target::Members(vec![m.clone()]), c);
+                    sent.push((id, m.clone()));
                     p.ids.insert(id, m);
                 }
                 _ => p.offline.push(m),
             }
         }
         self.pending.push(p);
+        sent
     }
 
     /// Avancement annoncé par un poste (TP-8) et fichiers reçus
@@ -780,7 +783,7 @@ mod tests {
     }
 
     fn progress(e: &mut Engine, member: &str, sid: &str, tp: &str, done: Vec<u16>, late: bool, files: Vec<String>) {
-        let msg = AgentMsg::Status { session: Some(sid.into()), screen: ScreenState::Off, web: WebState::Off, tp: Some(TpProgress { tp: tp.into(), done, late }), files };
+        let msg = AgentMsg::Status { session: Some(sid.into()), screen: ScreenState::Off, web: WebState::Off, tp: Some(TpProgress { tp: tp.into(), done, late }), files, help: None, share: ShareState::Off };
         e.handle(ToConsole::FromAgent { from: member.into(), msg }, T0);
     }
 

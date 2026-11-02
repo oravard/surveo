@@ -152,3 +152,184 @@ async fn refuses_a_member_of_another_establishment() {
     }
     assert_eq!(relay.agent_count(), 0);
 }
+
+/// Prochaine trame binaire reçue par un poste.
+async fn next_binary(ws: &mut ClientWs) -> Vec<u8> {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("trame attendue").unwrap().unwrap() {
+            WsMessage::Binary(b) => return b.to_vec(),
+            _ => continue,
+        }
+    }
+}
+
+#[tokio::test]
+async fn cast_frames_fan_out_and_keep_only_the_latest() {
+    let etab = Establishment::create("Lycée test");
+    let trust = etab.trust();
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None })
+        .await
+        .unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let mut console = relay.attach_console("console-1");
+    let _ = next_text(&mut console).await;
+    let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
+    let mut ws = vec![];
+    for m in ["poste-1", "poste-2", "poste-3"] {
+        let id = Identity::enroll_agent(&package, m).unwrap();
+        let (w, _) = handshake::connect(&addr, &id, &trust, Some(&info(m))).await.unwrap();
+        assert!(matches!(next_text(&mut console).await, ToConsole::Online { .. }));
+        ws.push(w);
+    }
+
+    // Une seule trame de la console, remise aux deux postes visés.
+    let frame = encode_fanout_frame(BinKind::Cast, &["poste-1", "poste-2"], &encode_cast("c1", b"image-0"));
+    console.sender.send_binary(&frame);
+    for w in &mut ws[..2] {
+        let b = next_binary(w).await;
+        assert_eq!(decode_agent_frame(&b), Some((BinKind::Cast, &encode_cast("c1", b"image-0")[..])));
+    }
+    // Le poste 3 n'était pas visé : un message de contrôle passe avant
+    // toute image.
+    console.sender.send(&FromConsole::Send { id: 1, to: Target::Members(vec!["poste-3".into()]), cmd: Command::Screens { on: false } });
+    assert!(matches!(tokio::time::timeout(Duration::from_secs(5), ws[2].next()).await.unwrap().unwrap().unwrap(), WsMessage::Text(_)));
+
+    // Un poste lent ne reçoit que la plus récente des images en attente.
+    for i in 1..=50u8 {
+        console.sender.send_binary(&encode_fanout_frame(BinKind::Cast, &["poste-1"], &encode_cast("c1", &[i; 200_000])));
+    }
+    let mut last = 0;
+    let mut received = 0;
+    while last != 50 {
+        let b = next_binary(&mut ws[0]).await;
+        let (_, payload) = decode_agent_frame(&b).unwrap();
+        last = decode_cast(payload).unwrap().1[0];
+        received += 1;
+    }
+    assert!(received < 50, "toutes les images ont été remises : {received}");
+
+    // L'écran d'un poste diffusé monte vers la console (DIFF-3).
+    ws[2].send(WsMessage::Binary(encode_agent_frame(BinKind::Cast, &encode_cast("c2", b"ecran")).into())).await.unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), console.frames.recv()).await.unwrap().unwrap() {
+            Frame::Binary(b) => {
+                assert_eq!(decode_console_frame(&b), Some((BinKind::Cast, "poste-3", &encode_cast("c2", b"ecran")[..])));
+                break;
+            }
+            Frame::Text(_) => continue,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_station_never_reaches_another_station() {
+    // Aucun canal de poste à poste (CHAT-2) : ce qu'un poste écrit ne va
+    // qu'aux consoles.
+    let etab = Establishment::create("Lycée test");
+    let trust = etab.trust();
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None })
+        .await
+        .unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let mut console = relay.attach_console("console-1");
+    let _ = next_text(&mut console).await;
+    let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
+    let a = Identity::enroll_agent(&package, "poste-1").unwrap();
+    let b = Identity::enroll_agent(&package, "poste-2").unwrap();
+    let (mut wa, _) = handshake::connect(&addr, &a, &trust, Some(&info("A"))).await.unwrap();
+    let (mut wb, _) = handshake::connect(&addr, &b, &trust, Some(&info("B"))).await.unwrap();
+    let _ = next_text(&mut console).await;
+    let _ = next_text(&mut console).await;
+    let say = AgentMsg::Say { session: "s".into(), id: "l1".into(), text: "salut poste-2".into() };
+    wa.send(WsMessage::Text(serde_json::to_string(&say).unwrap().into())).await.unwrap();
+    // Une commande déguisée, envoyée par un poste, n'est pas routée.
+    let fake = FromConsole::Send { id: 1, to: Target::All, cmd: Command::Identify { number: "99".into(), seconds: 5 } };
+    wa.send(WsMessage::Text(serde_json::to_string(&fake).unwrap().into())).await.unwrap();
+    wa.send(WsMessage::Binary(encode_fanout_frame(BinKind::Cast, &["poste-2"], &encode_cast("c", b"x")).into())).await.unwrap();
+    assert_eq!(next_text(&mut console).await, ToConsole::FromAgent { from: "poste-1".into(), msg: say });
+    let got = tokio::time::timeout(Duration::from_millis(800), async {
+        loop {
+            match wb.next().await {
+                Some(Ok(WsMessage::Text(_))) | Some(Ok(WsMessage::Binary(_))) => return true,
+                Some(Ok(_)) => continue,
+                _ => return false,
+            }
+        }
+    })
+    .await;
+    assert!(got.is_err(), "le poste 2 a reçu quelque chose du poste 1");
+}
+
+/// Mesure de la diffusion d'écran (IMPL.md, « Dimensionnement », 4.1) :
+/// une console embarquée envoie 4 images/s de 200 Ko vers 30 postes
+/// réels en TLS, pendant 10 s. Lancer avec
+/// `cargo test --release -p surveo-relay-core --test relay -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn measure_cast_to_30_stations() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use std::time::Instant;
+    const STATIONS: usize = 30;
+    const FRAME: usize = 200_000;
+    const FPS: u64 = 4;
+    const SECONDS: u64 = 10;
+    let etab = Establishment::create("Lycée test");
+    let trust = etab.trust();
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None })
+        .await
+        .unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let console = relay.attach_console("console-1");
+    let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
+    let t0 = Instant::now();
+    let received = Arc::new(AtomicU64::new(0));
+    let latency_us = Arc::new(AtomicU64::new(0));
+    let mut members = vec![];
+    for i in 0..STATIONS {
+        let m = format!("poste-{i:02}");
+        let id = Identity::enroll_agent(&package, &m).unwrap();
+        let (mut ws, _) = handshake::connect(&addr, &id, &trust, Some(&info(&m))).await.unwrap();
+        let (received, latency_us) = (received.clone(), latency_us.clone());
+        tokio::spawn(async move {
+            while let Some(Ok(msg)) = ws.next().await {
+                if let WsMessage::Binary(b) = msg {
+                    let (_, payload) = decode_agent_frame(&b).unwrap();
+                    let (_, jpeg) = decode_cast(payload).unwrap();
+                    let sent = u64::from_be_bytes(jpeg[..8].try_into().unwrap());
+                    latency_us.fetch_add(t0.elapsed().as_micros() as u64 - sent, Ordering::Relaxed);
+                    received.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+        members.push(m);
+    }
+    while relay.agent_count() < STATIONS {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let refs: Vec<&str> = members.iter().map(String::as_str).collect();
+    let cpu = || {
+        let s = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let f: Vec<&str> = s.rsplit(')').next().unwrap().split_whitespace().collect();
+        (f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap()) as f64 / 100.0
+    };
+    let (c0, w0) = (cpu(), Instant::now());
+    let mut tick = tokio::time::interval(Duration::from_millis(1000 / FPS));
+    let mut image = vec![0u8; FRAME];
+    for n in 0..FPS * SECONDS {
+        tick.tick().await;
+        image[..8].copy_from_slice(&(t0.elapsed().as_micros() as u64).to_be_bytes());
+        image[8] = n as u8;
+        console.sender.send_binary(&encode_fanout_frame(BinKind::Cast, &refs, &encode_cast("c1", &image)));
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (cpu_s, wall) = (cpu() - c0, w0.elapsed().as_secs_f64());
+    let got = received.load(Ordering::Relaxed);
+    let expected = FPS * SECONDS * STATIONS as u64;
+    println!("diffusion : {STATIONS} postes, {FPS} images/s de {} Ko, {SECONDS} s", FRAME / 1000);
+    println!("  images remises : {got}/{expected} ({:.1} images/s par poste)", got as f64 / STATIONS as f64 / SECONDS as f64);
+    println!("  débit sortant du relais : {:.1} Mo/s ({:.0} Mbit/s)", got as f64 * FRAME as f64 / wall / 1e6, got as f64 * FRAME as f64 * 8.0 / wall / 1e6);
+    println!("  latence moyenne : {:.1} ms", latency_us.load(Ordering::Relaxed) as f64 / got.max(1) as f64 / 1000.0);
+    println!("  processeur (relais et 30 postes simulés, même processus) : {:.0} % d'un cœur", cpu_s / wall * 100.0);
+    assert!(got >= expected * 9 / 10, "images perdues : {got}/{expected}");
+}

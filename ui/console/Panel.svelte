@@ -1,11 +1,12 @@
 <script lang="ts">
-  // Panneau latéral (SPEC.md, PANNEAU-1) : état de la séance, TP, fichiers
-  // et sondage en cours, sorties de restriction (MODE-3), récapitulatif de
+  // Panneau latéral (SPEC.md, PANNEAU-1) : état de la séance, demandes
+  // d'aide, diffusion et conversations, TP, fichiers et sondage en cours, sorties de restriction (MODE-3), récapitulatif de
   // la clôture (RESTR-5), relais intégré et connexions refusées (CONF-3).
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
   import { ui, call, type DialogKind } from './store.svelte';
   import PanelPeda from './PanelPeda.svelte';
+  import PanelComm from './PanelComm.svelte';
 
   let { show }: { show: (d: DialogKind) => void } = $props();
 
@@ -47,6 +48,7 @@
   </section>
 
   {#if view.session}
+    <PanelComm />
     <PanelPeda />
   {/if}
 

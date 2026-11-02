@@ -4,8 +4,9 @@
 //! Deux sortes de trames circulent sur une connexion authentifiée :
 //! - des **messages de contrôle** en JSON (trames texte) ;
 //! - des **trames binaires** pour le volumineux (miniatures, morceaux de
-//!   fichier), préfixées par leur nature et, entre consoles et relais, par
-//!   le poste d'origine ou de destination.
+//!   fichier, images d'une diffusion), préfixées par leur nature et, entre
+//!   consoles et relais, par le poste d'origine ou les postes de
+//!   destination.
 //!
 //! Le relais connaît le rôle de chaque pair depuis l'authentification :
 //! un agent envoie des [`AgentMsg`], une console des [`FromConsole`] ;
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 /// Version du protocole, échangée à l'authentification. Un pair d'une
 /// autre version est refusé avec un motif explicite.
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 
 /// Taille d'un morceau de fichier. Le destinataire tire les morceaux un
 /// par un et redemande celui qui se perd (IMPL.md, 3.1).
@@ -28,6 +29,16 @@ pub const MAX_RENDU_BYTES: u64 = 50_000_000;
 
 /// Taille maximale d'un fichier distribué ou joint à un TP.
 pub const MAX_FILE_BYTES: u64 = 200_000_000;
+
+/// Longueur maximale d'une ligne de conversation, en caractères
+/// (SPEC.md, CHAT-5 ; décision de l'utilisateur, 4.8).
+pub const MAX_CHAT_CHARS: usize = 500;
+/// L'élève écrit au plus [`CHAT_BURST`] messages par [`CHAT_WINDOW_MS`]
+/// (CHAT-5).
+pub const CHAT_BURST: usize = 5;
+pub const CHAT_WINDOW_MS: u64 = 30_000;
+/// Longueur maximale d'un message de l'enseignant (MSG-1).
+pub const MAX_MESSAGE_CHARS: usize = 1000;
 
 /// Port UDP de la recherche du relais sur le réseau local (SPEC.md,
 /// DECOUV-1, niveau 3).
@@ -265,6 +276,81 @@ pub struct RenduOffer {
     pub file: FileOffer,
 }
 
+/// Fichier distribué auquel renvoie un message (MSG-3) : le poste le
+/// retrouve parmi ses fichiers reçus.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct FileRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// Message de l'enseignant, affiché au premier plan chez l'élève (MSG-2).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct MessageInfo {
+    pub id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileRef>,
+}
+
+/// Ligne de la conversation d'un poste avec l'enseignant (CHAT-1).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ChatLine {
+    pub id: String,
+    /// Écrite par l'enseignant ; sinon par l'élève du poste.
+    pub teacher: bool,
+    /// Écrite à toute la séance : annonce (CHAT-3), ou message envoyé à
+    /// toute la salle.
+    #[serde(default)]
+    pub all: bool,
+    /// Message affiché au premier plan (MSG-2), gardé dans la conversation.
+    #[serde(default)]
+    pub message: bool,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileRef>,
+    /// Ancienneté de la ligne : le poste en tire l'heure affichée sur sa
+    /// propre horloge, comme pour la séance.
+    pub age_ms: u64,
+}
+
+/// Où en est la demande d'aide d'un poste (AIDE-4).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum HelpState {
+    /// En attente, au rang donné dans la file (AIDE-2).
+    Waiting { rank: u32 },
+    /// Marquée comme traitée par l'enseignant (AIDE-3).
+    Taken,
+}
+
+/// Diffusion d'écran telle qu'un poste la connaît (DIFF-1 à DIFF-3).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CastInfo {
+    pub id: String,
+    /// Qui partage son écran : « M. Durand », « Le poste 07 » (DIFF-2).
+    pub source: String,
+    /// Ce poste est la source de la diffusion (DIFF-3) ; sinon, il la
+    /// reçoit.
+    pub send: bool,
+}
+
+/// Partage de l'écran d'un poste diffusé à la classe (DIFF-3, DIFF-4).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ShareState {
+    #[default]
+    Off,
+    /// Poste personnel : l'accord de l'élève est demandé (DIFF-4).
+    Asking,
+    On,
+    /// L'élève a refusé : rien n'est diffusé.
+    Refused,
+    Unavailable { reason: String },
+}
+
 /// Demande d'une console à des postes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -306,6 +392,19 @@ pub enum Command {
     },
     /// Sondage du poste, ou aucun (SONDAGE-2, SONDAGE-4).
     Poll { session: SessionId, poll: Option<PollInfo> },
+    /// Message à afficher au premier plan (MSG-1, MSG-2). Renvoyé au
+    /// retour d'un poste qui ne l'a pas acquitté (MSG-5) ; le poste ne
+    /// l'affiche qu'une fois.
+    Message { session: SessionId, message: MessageInfo },
+    /// Lignes à ajouter à la conversation du poste, ou toute la
+    /// conversation à sa reconnexion ; le poste les reconnaît par leur
+    /// identifiant (CHAT-1, CHAT-3).
+    Chat { session: SessionId, lines: Vec<ChatLine> },
+    /// Où en est la demande d'aide `request` du poste (AIDE-2 à AIDE-4).
+    Help { session: SessionId, request: String, state: HelpState },
+    /// Diffusion d'écran que le poste reçoit ou dont il est la source, ou
+    /// aucune (DIFF-1 à DIFF-5).
+    Cast { session: SessionId, cast: Option<CastInfo> },
 }
 
 /// À qui une console adresse une commande.
@@ -386,6 +485,12 @@ pub enum AgentMsg {
         /// Fichiers distribués entièrement reçus (DISTRIB-4).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<String>,
+        /// Demande d'aide en cours de l'élève (AIDE-1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        help: Option<String>,
+        /// Partage de l'écran du poste, s'il est diffusé (DIFF-3, DIFF-4).
+        #[serde(default)]
+        share: ShareState,
     },
     /// Applications ouvertes, en réponse à [`Command::ListApps`] `id`.
     Apps { id: u64, apps: Vec<OpenApp> },
@@ -397,6 +502,9 @@ pub enum AgentMsg {
     /// Réponse de l'élève à un sondage, qu'il peut changer tant que le
     /// sondage est ouvert (SONDAGE-2).
     Answer { poll: String, choices: Vec<u16> },
+    /// L'élève écrit à l'enseignant (CHAT-1) ; la console confirme en
+    /// renvoyant la ligne au poste ([`Command::Chat`]).
+    Say { session: SessionId, id: String, text: String },
 }
 
 /// Relais → console.
@@ -423,6 +531,10 @@ pub enum BinKind {
     /// Morceau de fichier ([`encode_chunk`]), remis dans l'ordre et sans
     /// perte tant que les files du relais ne débordent pas.
     Chunk = 2,
+    /// Image JPEG d'une diffusion d'écran ([`encode_cast`]). Comme pour
+    /// les miniatures, le relais ne garde que la plus récente pour chaque
+    /// destinataire.
+    Cast = 3,
 }
 
 impl BinKind {
@@ -430,9 +542,68 @@ impl BinKind {
         match b {
             1 => Some(Self::Thumbnail),
             2 => Some(Self::Chunk),
+            3 => Some(Self::Cast),
             _ => None,
         }
     }
+}
+
+/// Contenu d'une trame [`BinKind::Cast`] :
+/// `[longueur de l'identifiant][identifiant de la diffusion][JPEG]`.
+pub fn encode_cast(cast: &str, jpeg: &[u8]) -> Vec<u8> {
+    let id = cast.as_bytes();
+    let len = u8::try_from(id.len()).expect("identifiant de diffusion trop long");
+    let mut out = Vec::with_capacity(1 + id.len() + jpeg.len());
+    out.push(len);
+    out.extend_from_slice(id);
+    out.extend_from_slice(jpeg);
+    out
+}
+
+pub fn decode_cast(payload: &[u8]) -> Option<(&str, &[u8])> {
+    let (&len, rest) = payload.split_first()?;
+    let len = len as usize;
+    if rest.len() < len {
+        return None;
+    }
+    Some((std::str::from_utf8(&rest[..len]).ok()?, &rest[len..]))
+}
+
+/// Trame binaire d'une console vers plusieurs postes, que le relais
+/// remet à chacun : `[nature][nombre de postes, 2 octets]` puis, pour
+/// chaque poste, `[longueur][identifiant]`, enfin `[contenu]`. Une seule
+/// trame monte ainsi vers le relais, quel que soit le nombre de postes.
+pub fn encode_fanout_frame(kind: BinKind, members: &[&str], payload: &[u8]) -> Vec<u8> {
+    let n = u16::try_from(members.len()).expect("trop de postes");
+    let mut out = Vec::with_capacity(3 + members.iter().map(|m| 1 + m.len()).sum::<usize>() + payload.len());
+    out.push(kind as u8);
+    out.extend_from_slice(&n.to_be_bytes());
+    for m in members {
+        out.push(u8::try_from(m.len()).expect("identifiant de membre trop long"));
+        out.extend_from_slice(m.as_bytes());
+    }
+    out.extend_from_slice(payload);
+    out
+}
+
+pub fn decode_fanout_frame(frame: &[u8]) -> Option<(BinKind, Vec<&str>, &[u8])> {
+    let (&k, rest) = frame.split_first()?;
+    if rest.len() < 2 {
+        return None;
+    }
+    let n = u16::from_be_bytes([rest[0], rest[1]]) as usize;
+    let mut rest = &rest[2..];
+    let mut members = Vec::with_capacity(n);
+    for _ in 0..n {
+        let (&len, r) = rest.split_first()?;
+        let len = len as usize;
+        if r.len() < len {
+            return None;
+        }
+        members.push(std::str::from_utf8(&r[..len]).ok()?);
+        rest = &r[len..];
+    }
+    Some((BinKind::from_byte(k)?, members, rest))
 }
 
 /// Contenu d'une trame [`BinKind::Chunk`] :
@@ -522,6 +693,19 @@ mod tests {
     }
 
     #[test]
+    fn cast_frames_reach_several_stations() {
+        let payload = encode_cast("c1", b"jpeg");
+        assert_eq!(decode_cast(&payload), Some(("c1", &b"jpeg"[..])));
+        assert_eq!(decode_cast(&[5, b'c']), None);
+        let f = encode_fanout_frame(BinKind::Cast, &["poste-1", "poste-22"], &payload);
+        let (kind, members, p) = decode_fanout_frame(&f).unwrap();
+        assert_eq!((kind, members, p), (BinKind::Cast, vec!["poste-1", "poste-22"], &payload[..]));
+        assert_eq!(decode_fanout_frame(&[3, 0, 2, 7, b'p']), None);
+        let none = encode_fanout_frame(BinKind::Cast, &[], b"x");
+        assert_eq!(decode_fanout_frame(&none), Some((BinKind::Cast, vec![], &b"x"[..])));
+    }
+
+    #[test]
     fn control_messages_are_tagged_json() {
         let m = FromConsole::Send { id: 3, to: Target::Members(vec!["p".into()]), cmd: Command::Screens { on: true } };
         let s = serde_json::to_string(&m).unwrap();
@@ -531,7 +715,7 @@ mod tests {
         assert_eq!(all, r#""all""#);
         // Un poste de la tranche 1 n'envoie pas l'état du filtrage.
         let old: AgentMsg = serde_json::from_str(r#"{"t":"status","session":null,"screen":{"t":"off"}}"#).unwrap();
-        assert_eq!(old, AgentMsg::Status { session: None, screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![] });
+        assert_eq!(old, AgentMsg::Status { session: None, screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off });
         let none = serde_json::to_string(&Restrictions::default()).unwrap();
         assert_eq!(none, "{}");
     }

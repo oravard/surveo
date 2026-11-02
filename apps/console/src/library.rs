@@ -1,5 +1,5 @@
-//! Bibliothèque de l'enseignant : modèles de TP et sondages (SPEC.md,
-//! MODELE-1 à MODELE-4, SONDAGE-6).
+//! Bibliothèque de l'enseignant : modèles de TP, sondages et messages
+//! prédéfinis (SPEC.md, MODELE-1 à MODELE-4, SONDAGE-6, MSG-4).
 //!
 //! Les fichiers joints sont rangés dans le magasin de la console par leur
 //! empreinte ([`crate::store::Store::put_blob`]) ; un modèle ne garde que
@@ -52,11 +52,21 @@ pub struct PollModel {
     pub multiple: bool,
 }
 
+/// Message prédéfini (MSG-4).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[ts(export)]
+pub struct PresetMessage {
+    pub id: String,
+    pub text: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, TS)]
 #[ts(export)]
 pub struct Library {
     pub models: Vec<Model>,
     pub polls: Vec<PollModel>,
+    #[serde(default)]
+    pub messages: Vec<PresetMessage>,
 }
 
 /// Fichier d'export : modèles et sondages, fichiers joints compris, en
@@ -138,6 +148,20 @@ impl Library {
         match self.polls.iter_mut().find(|x| x.id == id) {
             Some(x) => *x = p,
             None => self.polls.push(p),
+        }
+        id
+    }
+
+    /// Enregistre un message prédéfini, nouveau ou modifié (MSG-4).
+    pub fn put_message(&mut self, m: PresetMessage) -> String {
+        let mut m = m;
+        if m.id.is_empty() {
+            m.id = surveo_identity::random_id();
+        }
+        let id = m.id.clone();
+        match self.messages.iter_mut().find(|x| x.id == id) {
+            Some(x) => *x = m,
+            None => self.messages.push(m),
         }
         id
     }

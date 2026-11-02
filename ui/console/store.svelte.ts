@@ -1,8 +1,9 @@
 // État de l'interface : l'état complet publié par le cœur Rust
-// (événement `state`), les dernières miniatures (`thumb`), les messages
-// passagers (`notice`, plus ceux de l'interface), la sélection et
-// l'horloge.
-import { invoke } from '@tauri-apps/api/core';
+// (événement `state`), les dernières miniatures (`thumb`), l'image de la
+// diffusion en cours (`cast-frame`, servie par le protocole `cast`), les
+// messages passagers (`notice`, plus ceux de l'interface), la sélection
+// et l'horloge.
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -18,7 +19,7 @@ export type Toast = Omit<Notice, 'undo'> & { id: number; undo?: () => void };
 export type DialogKind = 'open' | 'close' | 'room-new' | 'room-edit' | 'package' | null;
 
 /** Fenêtre d'action ouverte au-dessus de la barre d'actions. */
-export type PopKind = 'pause' | 'more' | 'web' | 'apps' | 'open-apps' | 'exam' | 'tp' | 'file' | 'poll' | null;
+export type PopKind = 'pause' | 'more' | 'web' | 'apps' | 'open-apps' | 'exam' | 'tp' | 'file' | 'poll' | 'msg' | null;
 
 /** Espace de la console (SPEC.md, ESPACE-1) : Administrer viendra avec le
  * chapitre 6. */
@@ -33,7 +34,23 @@ export const ui = $state({
   pop: null as PopKind,
   /** Séance à l'ouverture (ESPACE-2). */
   space: 'seance' as Space,
+  /** Conversation ouverte dans le panneau : un poste, `'*'` pour toute la
+   * séance (CHAT-1, CHAT-3). */
+  conv: null as string | null,
+  /** Numéro de la dernière image de la diffusion (DIFF-1). */
+  castFrame: 0,
 });
+
+/** Adresse de la dernière image de la diffusion, servie par la console. */
+export function castSrc(n: number): string {
+  return `${convertFileSrc('frame', 'cast')}?n=${n}`;
+}
+
+/** Ouvre la conversation d'un poste dans le panneau, et la marque lue. */
+export function openConv(member: string) {
+  ui.conv = member;
+  if (member !== '*') call('read_chat', { member });
+}
 
 /** Postes sélectionnés (SEL-1). */
 export const selection = new SvelteSet<string>();
@@ -105,6 +122,7 @@ export async function start() {
     for (const m of selection) if (!known.has(m)) selection.delete(m);
   });
   await listen<Thumb>('thumb', (e) => thumbs.set(e.payload.member, e.payload.data));
+  await listen('cast-frame', () => ui.castFrame++);
   await listen<Notice>('notice', (e) => {
     const { undo, ...n } = e.payload;
     // « Annuler » pendant quelques secondes (RETOUR-3).

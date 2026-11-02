@@ -75,7 +75,7 @@ fn stream_frames(node_id: u32, fd: std::os::fd::OwnedFd, opts: &CaptureOptions, 
     let core = context.connect_fd_rc(fd, None)?;
     let failure: Rc<RefCell<Option<String>>> = Rc::default();
 
-    let data = UserData { format: Default::default(), thumbs: Thumbnailer::new(opts.width, opts.quality), sink: sink.clone(), warned: false };
+    let data = UserData { format: Default::default(), thumbs: Thumbnailer::new(opts), sink: sink.clone(), warned: false };
 
     let stream = pw::stream::StreamRc::new(
         core,

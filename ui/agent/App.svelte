@@ -2,7 +2,7 @@
   // Fenêtres de l'agent, choisies par l'ancre de l'adresse (main.rs) :
   // #indicator (REJ-4, MAIT-1), #identify/<numéro> (SALLE-4), #pause
   // (ECRAN-1), #notice (AGENT-4), #panel (AGENT-3), #poll (SONDAGE-2),
-  // #error.
+  // #message (MSG-2), #cast (DIFF-2), #consent (DIFF-4), #error.
   import Indicator from './Indicator.svelte';
   import Identify from './Identify.svelte';
   import Pause from './Pause.svelte';
@@ -10,6 +10,9 @@
   import StartupError from './StartupError.svelte';
   import StudentPanel from './StudentPanel.svelte';
   import PollCard from './PollCard.svelte';
+  import MessageCard from './MessageCard.svelte';
+  import CastView from './CastView.svelte';
+  import Consent from './Consent.svelte';
 
   const route = location.hash.slice(1);
 </script>
@@ -26,6 +29,12 @@
   <StudentPanel />
 {:else if route === 'poll'}
   <PollCard />
+{:else if route === 'message'}
+  <MessageCard />
+{:else if route === 'cast'}
+  <CastView />
+{:else if route === 'consent'}
+  <Consent />
 {:else}
   <StartupError />
 {/if}

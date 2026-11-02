@@ -1,8 +1,8 @@
 <script lang="ts">
   // Espace Préparer (SPEC.md, ESPACE-1, PANNEAU-3) : la bibliothèque de
-  // l'enseignant, modèles de TP et sondages. On y crée, modifie, duplique,
-  // supprime, exporte et importe (MODELE-1, MODELE-4, SONDAGE-6) ; on les
-  // lance depuis la séance.
+  // l'enseignant, modèles de TP, sondages et messages prédéfinis. On y
+  // crée, modifie, duplique, supprime, exporte et importe (MODELE-1,
+  // MODELE-4, SONDAGE-6, MSG-4) ; on les lance depuis la séance.
   import { open, save } from '@tauri-apps/plugin-dialog';
   import { invoke } from '@tauri-apps/api/core';
   import Icon from '$shared/Icon.svelte';
@@ -13,12 +13,23 @@
   import PollEditor from './PollEditor.svelte';
   import { modelSummary } from './peda';
 
-  type Section = 'tp' | 'poll';
+  type Section = 'tp' | 'poll' | 'msg';
   let section: Section = $state('tp');
   let selected = $state('');
   let editing: Model | null = $state(null);
   let editingPoll: PollModel | null = $state(null);
   let confirmDelete = $state('');
+  /** Message prédéfini en cours de modification : `''` pour un nouveau. */
+  let editingMsg: string | null = $state(null);
+  let msgText = $state('');
+
+  async function saveMsg(e: SubmitEvent) {
+    e.preventDefault();
+    if (await call('save_preset', { id: editingMsg ?? '', text: msgText })) {
+      editingMsg = null;
+      msgText = '';
+    }
+  }
 
   const lib = $derived(ui.view!.library);
   const model = $derived(lib.models.find((m) => m.id === selected) ?? lib.models[0] ?? null);
@@ -75,6 +86,7 @@
     <h2>Bibliothèque</h2>
     <button type="button" aria-current={section === 'tp'} onclick={() => choose('tp')}><Icon name="list" size={16} />Modèles de TP<span>{lib.models.length}</span></button>
     <button type="button" aria-current={section === 'poll'} onclick={() => choose('poll')}><Icon name="poll" size={16} />Sondages<span>{lib.polls.length}</span></button>
+    <button type="button" aria-current={section === 'msg'} onclick={() => choose('msg')}><Icon name="msg" size={16} />Messages prédéfinis<span>{lib.messages.length}</span></button>
   </nav>
 
   <div class="content">
@@ -131,6 +143,31 @@
           {/if}
         {/if}
       {/if}
+    {:else if section === 'msg'}
+      <h2 class="t">Messages prédéfinis</h2>
+      <p class="note">Proposés en un clic quand vous envoyez un message pendant la séance ; ils vous suivent d'une salle à l'autre.</p>
+      <form class="msgform" onsubmit={saveMsg}>
+        <textarea bind:value={msgText} maxlength="1000" aria-label="Texte du message" placeholder={editingMsg ? '' : 'Nouveau message, par exemple « Enregistrez votre travail. »'}></textarea>
+        <div class="row">
+          {#if editingMsg}<button type="button" class="btn ghost" onclick={() => { editingMsg = null; msgText = ''; }}>Annuler</button>{/if}
+          <button class="btn primary" disabled={!msgText.trim()}>{editingMsg ? 'Enregistrer' : 'Ajouter'}</button>
+        </div>
+      </form>
+      <div class="msgs">
+        {#each lib.messages as m (m.id)}
+          <div class="msg" class:cur={editingMsg === m.id}>
+            <span class="grow">{m.text}</span>
+            <button type="button" class="btn ghost" onclick={() => { editingMsg = m.id; msgText = m.text; }}>Modifier</button>
+            {#if confirmDelete === m.id}
+              <button type="button" class="btn danger" onclick={() => { confirmDelete = ''; call('delete_preset', { id: m.id }); }}>Confirmer la suppression</button>
+            {:else}
+              <button type="button" class="btn ghost" onclick={() => (confirmDelete = m.id)}>Supprimer…</button>
+            {/if}
+          </div>
+        {:else}
+          <p class="note">Aucun message prédéfini encore.</p>
+        {/each}
+      </div>
     {:else}
       <h2 class="t">Sondages</h2>
       {#if editingPoll}
@@ -203,6 +240,12 @@
   .no { width: 24px; height: 24px; border-radius: 50%; background: var(--surface-2); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
   .du { color: var(--muted); font-size: 13px; }
   .ac { color: var(--muted); font-size: 13px; }
+  .msgform { display: flex; flex-direction: column; gap: 8px; max-width: 620px; }
+  .msgform textarea { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--surface); min-height: 4em; resize: vertical; font: inherit; color: inherit; }
+  .msgform .row { display: flex; gap: 6px; justify-content: flex-end; }
+  .msgs { display: flex; flex-direction: column; gap: 6px; max-width: 760px; }
+  .msg { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px 6px 12px; font-size: 14px; }
+  .msg.cur { border-color: var(--accent); background: var(--accent-soft); }
   @media (max-width: 1050px) {
     .space { grid-template-columns: 190px minmax(0, 1fr); }
     .steps li { grid-template-columns: 30px 1fr auto; }

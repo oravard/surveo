@@ -1,6 +1,7 @@
 <script lang="ts">
   // Bandeaux des restrictions posées sur toute la salle (SPEC.md, ERGO-4) :
-  // elles se lisent d'un coup d'œil et se lèvent d'un geste (MAIT-2).
+  // elles se lisent d'un coup d'œil et se lèvent d'un geste (MAIT-2). La
+  // diffusion d'écran en cours aussi (DIFF-5).
   import Icon from '$shared/Icon.svelte';
   import type { WebPolicy } from '$shared/bindings/WebPolicy';
   import { hhmm } from '$shared/time';
@@ -11,7 +12,8 @@
 
   const session = $derived(ui.view!.session);
   const any = $derived(
-    session !== null && (session.exam !== null || session.pause_all !== null || session.web_all !== null || session.apps_all.length > 0),
+    session !== null &&
+      (session.exam !== null || session.pause_all !== null || session.web_all !== null || session.apps_all.length > 0 || session.cast !== null),
   );
 
   function webText(p: WebPolicy): string {
@@ -24,6 +26,18 @@
 
 {#if session && any}
   <div class="banners">
+    {#if session.cast}
+      {@const c = session.cast}
+      <div class="banner cast">
+        <Icon name="cast" /><span class="grow">
+          <b>{c.source === null ? 'Vous diffusez votre écran' : `L'écran du ${c.source_name} est montré`}</b>
+          {c.source === null && c.zone ? ' (une zone)' : ''} à {c.all ? 'toute la séance' : `${c.targets} poste${c.targets > 1 ? 's' : ''}`}
+          · reçue par <span class="mono">{c.receiving}/{c.targets}</span>
+          {#if c.share.t === 'asking'} · en attente de l'accord de l'élève{/if}
+        </span>
+        <button type="button" class="btn" onclick={() => call('stop_cast')}><Icon name="x" />Arrêter la diffusion</button>
+      </div>
+    {/if}
     {#if session.exam}
       <div class="banner exam">
         <Icon name="exam" /><span class="grow"><b>Mode examen</b> jusqu'à <span class="mono">{hhmm(session.exam.end_ms)}</span> · web : {sitesText(session.exam.sites)}{session.apps_all.length ? ' · applications interdites fermées' : ''}</span>
@@ -60,6 +74,8 @@
   }
   .banner :global(.ic) { color: var(--restrict); }
   .banner.exam { background: var(--restrict-soft); border-color: color-mix(in srgb, var(--restrict) 40%, transparent); }
+  .banner.cast { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+  .banner.cast :global(.ic) { color: var(--accent); }
   .banner .btn :global(.ic) { color: inherit; }
   .grow { flex: 1; }
 </style>

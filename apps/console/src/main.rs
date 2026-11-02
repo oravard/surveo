@@ -1,4 +1,4 @@
-//! Console Surveo de l'enseignant (SPEC.md, chap. 1 à 3 et 9), avec le
+//! Console Surveo de l'enseignant (SPEC.md, chap. 1 à 4 et 9), avec le
 //! relais intégré (RELAIS-1 : relais dans la classe, sans aucun serveur).
 //!
 //! Usage : surveo-console [--dossier DOSSIER]
@@ -8,20 +8,23 @@
 //!
 //! L'interface (ui/console) reçoit l'état complet par l'événement `state`
 //! à chaque changement, les miniatures par `thumb` et les retours
-//! d'action par `notice`.
+//! d'action par `notice`. L'image de la diffusion en cours, pour son
+//! aperçu, est servie par le protocole `cast` ; l'événement `cast-frame`
+//! annonce chaque nouvelle image.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use base64::Engine as _;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use surveo_console::engine::Engine;
 use surveo_console::library::{Attachment, Model, PollModel};
-use surveo_console::store::{Pos, Store};
+use surveo_console::store::{Pos, Store, Zone};
 use surveo_console::view::{ConsoleView, RelayView, Thumb};
 use surveo_console::now_ms;
 use surveo_identity::save_json;
+use surveo_platform::capture::{self, Capture, CaptureEvent, CaptureOptions, Crop, CropHandle};
 use surveo_platform::Component;
 use surveo_protocol::{decode_console_frame, BinKind, MemberId, ToConsole, WebPolicy, DISCOVERY_PORT, RELAY_PORT};
 use surveo_platform::files::open_path;
@@ -32,6 +35,20 @@ struct Shared {
     engine: Mutex<Engine>,
     /// Relais intégré, gardé en vie avec la console.
     relay: Mutex<Option<Relay>>,
+    /// Capture de l'écran de l'enseignant pendant qu'il le diffuse.
+    capture: Mutex<Option<TeacherCapture>>,
+    /// Dernière image de la diffusion, pour l'aperçu (protocole `cast`).
+    preview: Mutex<Option<Vec<u8>>>,
+    /// Dernière miniature tirée de l'écran diffusé de chaque poste.
+    share_thumbs: Mutex<std::collections::HashMap<String, Instant>>,
+    /// Jeton de restauration du portail de capture (Wayland).
+    token_file: PathBuf,
+}
+
+struct TeacherCapture {
+    id: String,
+    crop: CropHandle,
+    _capture: Capture,
 }
 
 type Res<T> = Result<T, String>;
@@ -63,7 +80,64 @@ fn publish(app: &tauri::AppHandle) {
 fn act(app: &tauri::AppHandle, f: impl FnOnce(&mut Engine, u64) -> anyhow::Result<()>) -> Res<()> {
     let r = f(&mut app.state::<Shared>().engine.lock().unwrap(), now_ms());
     publish(app);
+    sync_cast(app);
     r.map_err(|e| format!("{e:#}"))
+}
+
+/// Met la capture de l'écran de l'enseignant en accord avec la
+/// diffusion de la séance (DIFF-1) : démarrée, arrêtée, ou sa zone
+/// changée.
+fn sync_cast(app: &tauri::AppHandle) {
+    let shared = app.state::<Shared>();
+    let wanted = shared.engine.lock().unwrap().teacher_cast();
+    let mut cap = shared.capture.lock().unwrap();
+    match (wanted, cap.as_ref()) {
+        (Some((id, zone)), Some(c)) if c.id == id => {
+            *c.crop.lock().unwrap() = zone.map(crop);
+        }
+        (Some((id, zone)), _) => {
+            let opts = CaptureOptions::cast(shared.token_file.clone());
+            *opts.crop.lock().unwrap() = zone.map(crop);
+            let crop = opts.crop.clone();
+            let handle = app.clone();
+            let cast = id.clone();
+            let capture = capture::start(
+                opts,
+                Arc::new(move |ev| match ev {
+                    CaptureEvent::Frame(jpeg) => {
+                        let shared = handle.state::<Shared>();
+                        if shared.engine.lock().unwrap().teacher_cast_frame(&jpeg) {
+                            *shared.preview.lock().unwrap() = Some(jpeg);
+                            let _ = handle.emit("cast-frame", ());
+                        }
+                    }
+                    CaptureEvent::Failed(reason) => {
+                        let handle = handle.clone();
+                        let cast = cast.clone();
+                        // Hors du fil de la capture, qui s'arrête à son retour.
+                        std::thread::spawn(move || {
+                            let shared = handle.state::<Shared>();
+                            if shared.engine.lock().unwrap().teacher_cast().is_some_and(|(id, _)| id == cast) {
+                                shared.engine.lock().unwrap().cast_failed(&reason);
+                                publish(&handle);
+                                sync_cast(&handle);
+                            }
+                        });
+                    }
+                }),
+            );
+            *cap = Some(TeacherCapture { id, crop, _capture: capture });
+        }
+        (None, Some(_)) => {
+            *cap = None;
+            *shared.preview.lock().unwrap() = None;
+        }
+        (None, None) => {}
+    }
+}
+
+fn crop(z: Zone) -> Crop {
+    Crop { x: z.x, y: z.y, w: z.w, h: z.h }
 }
 
 #[tauri::command]
@@ -325,6 +399,62 @@ fn clear_poll(app: tauri::AppHandle) -> Res<()> {
     act(&app, |e, _| e.clear_poll())
 }
 
+// --- Communication (SPEC.md, chap. 4) : sans poste désigné, toute la séance.
+
+#[tauri::command]
+fn send_message(app: tauri::AppHandle, members: Vec<MemberId>, text: String, file: Option<String>) -> Res<()> {
+    act(&app, |e, now| e.send_message(&members, &text, file, now))
+}
+
+#[tauri::command]
+fn save_preset(app: tauri::AppHandle, id: String, text: String) -> Res<String> {
+    act_with(&app, |e, _| e.save_preset(&id, &text))
+}
+
+#[tauri::command]
+fn delete_preset(app: tauri::AppHandle, id: String) -> Res<()> {
+    act(&app, |e, _| {
+        e.delete_preset(&id);
+        Ok(())
+    })
+}
+
+/// Écrire à un poste, ou à toute la séance (`member` absent : annonce).
+#[tauri::command]
+fn write_chat(app: tauri::AppHandle, member: Option<MemberId>, text: String) -> Res<()> {
+    act(&app, |e, now| e.write_chat(member.as_deref(), &text, now))
+}
+
+#[tauri::command]
+fn read_chat(app: tauri::AppHandle, member: MemberId) -> Res<()> {
+    act(&app, |e, _| {
+        e.read_chat(&member);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn help_done(app: tauri::AppHandle, member: MemberId) -> Res<()> {
+    act(&app, |e, _| e.help_done(&member))
+}
+
+/// Diffuser l'écran de l'enseignant, ou celui du poste `source`.
+#[tauri::command]
+fn start_cast(app: tauri::AppHandle, members: Vec<MemberId>, source: Option<MemberId>) -> Res<()> {
+    *app.state::<Shared>().preview.lock().unwrap() = None;
+    act(&app, |e, now| e.start_cast(&members, source.as_deref(), now))
+}
+
+#[tauri::command]
+fn stop_cast(app: tauri::AppHandle) -> Res<()> {
+    act(&app, |e, _| e.stop_cast())
+}
+
+#[tauri::command]
+fn set_cast_zone(app: tauri::AppHandle, zone: Option<Zone>) -> Res<()> {
+    act(&app, |e, _| e.set_cast_zone(zone))
+}
+
 /// Ouvre le dossier des rendus de la séance, ou d'un poste (RENDU-6).
 #[tauri::command]
 fn open_rendus(app: tauri::AppHandle, member: Option<MemberId>) -> Res<()> {
@@ -388,6 +518,23 @@ fn start_relay(app: tauri::AppHandle) {
                                 app.state::<Shared>().engine.lock().unwrap().handle_chunk(member, payload, now_ms());
                                 publish(&app);
                             }
+                            // Écran d'un poste diffusé à la classe (DIFF-3) : réémis
+                            // vers les autres postes, montré dans l'aperçu, et sa
+                            // tuile garde une miniature par seconde.
+                            Some((BinKind::Cast, member, payload)) => {
+                                let shared = app.state::<Shared>();
+                                let jpeg = shared.engine.lock().unwrap().station_cast_frame(member, payload).map(<[u8]>::to_vec);
+                                if let Some(jpeg) = jpeg {
+                                    let due = shared.share_thumbs.lock().unwrap().get(member).is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
+                                    if due {
+                                        shared.share_thumbs.lock().unwrap().insert(member.to_string(), Instant::now());
+                                        let data = base64::engine::general_purpose::STANDARD.encode(&jpeg);
+                                        let _ = app.emit("thumb", Thumb { member: member.into(), data });
+                                    }
+                                    *shared.preview.lock().unwrap() = Some(jpeg);
+                                    let _ = app.emit("cast-frame", ());
+                                }
+                            }
                             None => {}
                         },
                     }
@@ -409,6 +556,7 @@ fn main() {
         None => Store::with_rendus(surveo_platform::data_dir(Component::Console), surveo_platform::files::documents_dir().join("Surveo").join("Rendus")),
     };
     let dir = store.dir.clone();
+    let token_file = dir.join("jeton-capture.txt");
     let engine = match Engine::new(store, now_ms()) {
         Ok(e) => e,
         Err(e) => {
@@ -419,11 +567,29 @@ fn main() {
     let set_up = engine.is_set_up();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Shared { engine: Mutex::new(engine), relay: Mutex::new(None) })
+        .manage(Shared {
+            engine: Mutex::new(engine),
+            relay: Mutex::new(None),
+            capture: Mutex::new(None),
+            preview: Mutex::new(None),
+            share_thumbs: Mutex::default(),
+            token_file,
+        })
+        // Dernière image de la diffusion, pour son aperçu dans le panneau.
+        .register_uri_scheme_protocol("cast", |ctx, _req| {
+            let image = ctx.app_handle().state::<Shared>().preview.lock().unwrap().clone();
+            let r = tauri::http::Response::builder().header("Cache-Control", "no-store");
+            match image {
+                Some(jpeg) => r.header("Content-Type", "image/jpeg").body(jpeg).unwrap(),
+                None => r.status(404).body(Vec::new()).unwrap(),
+            }
+        })
         .setup(move |app| {
             if set_up {
                 start_relay(app.handle().clone());
             }
+            // Une diffusion reprise avec la séance repart (DIFF-1).
+            sync_cast(app.handle());
             // Échéances de la séance et des retours d'action.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -433,6 +599,7 @@ fn main() {
                     let changed = handle.state::<Shared>().engine.lock().unwrap().tick(now_ms());
                     if changed {
                         publish(&handle);
+                        sync_cast(&handle);
                     }
                 }
             });
@@ -478,6 +645,15 @@ fn main() {
             close_poll,
             show_poll,
             clear_poll,
+            send_message,
+            save_preset,
+            delete_preset,
+            write_chat,
+            read_chat,
+            help_done,
+            start_cast,
+            stop_cast,
+            set_cast_zone,
             open_rendus,
             export_package,
             package_file_name

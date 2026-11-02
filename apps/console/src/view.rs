@@ -3,9 +3,9 @@
 //! `cargo test -p surveo-console export_bindings`.
 
 use crate::library::Library;
-use crate::store::{Lists, Pos};
+use crate::store::{Lists, Pos, Zone};
 use serde::Serialize;
-use surveo_protocol::{DeployMode, OpenApp, PosteKind, ScreenState, WebPolicy, WebState};
+use surveo_protocol::{DeployMode, OpenApp, PosteKind, ScreenState, ShareState, WebPolicy, WebState};
 use ts_rs::TS;
 
 #[derive(Serialize, Clone, Debug, TS)]
@@ -125,6 +125,78 @@ pub struct StationView {
     pub files_received: u32,
     /// Le poste a répondu au sondage ouvert ; aucun : pas interrogé.
     pub answered: Option<bool>,
+    /// Rang de sa demande d'aide dans la file (AFF-2, AIDE-2).
+    pub help: Option<u32>,
+    /// Messages de l'élève pas encore lus par l'enseignant (CHAT-4).
+    pub unread: u32,
+    /// L'écran du poste est diffusé à la classe (DIFF-3).
+    pub sharing: bool,
+}
+
+/// Demande d'aide en attente, dans l'ordre (AIDE-2).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct HelpView {
+    pub member: String,
+    pub station: String,
+    #[ts(type = "number")]
+    pub at_ms: u64,
+    /// Le poste est connecté ; sinon, la demande attend son retour.
+    pub online: bool,
+}
+
+/// Conversation d'un poste, ou les annonces à toute la séance (CHAT-1,
+/// CHAT-3).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct ChatView {
+    /// Aucun : les annonces à toute la séance.
+    pub member: Option<String>,
+    pub station: String,
+    pub unread: u32,
+    pub lines: Vec<ChatLineView>,
+}
+
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct ChatLineView {
+    pub id: String,
+    pub teacher: bool,
+    pub all: bool,
+    pub message: bool,
+    pub text: String,
+    pub file: Option<String>,
+    #[ts(type = "number")]
+    pub at_ms: u64,
+}
+
+/// Message pas encore remis à tous ses postes (MSG-5, RETOUR-2).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct MessageView {
+    pub text: String,
+    #[ts(type = "number")]
+    pub at_ms: u64,
+    pub waiting: Vec<String>,
+}
+
+/// Diffusion en cours (DIFF-1, DIFF-3).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct CastView {
+    pub id: String,
+    /// Poste dont l'écran est diffusé ; aucun : l'écran de l'enseignant.
+    pub source: Option<String>,
+    pub source_name: String,
+    pub all: bool,
+    /// Postes visés, et ceux qui la reçoivent en ce moment.
+    pub targets: u32,
+    pub receiving: u32,
+    pub zone: Option<Zone>,
+    /// Partage annoncé par le poste source (DIFF-4).
+    pub share: ShareState,
+    #[ts(type = "number")]
+    pub at_ms: u64,
 }
 
 /// TP d'un poste (TP-8).
@@ -238,6 +310,12 @@ pub struct SessionView {
     /// Fichiers distribués (DISTRIB-4).
     pub files: Vec<DistributionView>,
     pub poll: Option<PollView>,
+    /// File des demandes d'aide (AIDE-2).
+    pub help: Vec<HelpView>,
+    /// Conversations, la plus récemment active d'abord.
+    pub chats: Vec<ChatView>,
+    pub messages: Vec<MessageView>,
+    pub cast: Option<CastView>,
 }
 
 /// Mode examen de la séance (EXAM-1).
@@ -292,6 +370,8 @@ pub struct Notice {
 }
 
 /// Miniature de l'écran d'un poste, en JPEG codé en base 64 (AFF-4).
+/// L'image d'une diffusion, plus grande, passe par le protocole `cast`
+/// de l'application.
 #[derive(Serialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct Thumb {

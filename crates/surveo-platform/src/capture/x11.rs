@@ -17,7 +17,7 @@ pub fn run(opts: &CaptureOptions, stop: &AtomicBool, sink: &Sink) -> Result<()> 
     if bpp != 32 {
         bail!("profondeur d'écran non prise en charge ({bpp} bits par pixel)");
     }
-    let mut thumbs = Thumbnailer::new(opts.width, opts.quality);
+    let mut thumbs = Thumbnailer::new(opts);
     while !stop.load(Ordering::Relaxed) {
         let t0 = Instant::now();
         let mut img = conn.get_image(ImageFormat::Z_PIXMAP, screen.root, 0, 0, w, h, !0)?.reply()?;

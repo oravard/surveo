@@ -2,8 +2,10 @@
   // Panneau élève (SPEC.md, AGENT-3, TP-5) : le TP et ses étapes, les
   // consignes de l'étape en cours, le temps indicatif, les fichiers joints,
   // la zone de dépôt des rendus et leurs accusés (RENDU-1 à RENDU-3), les
-  // fichiers reçus (DISTRIB-3) et le sondage (SONDAGE-2, SONDAGE-5). Des
-  // textes courts, pour un collégien (AGENT-5).
+  // fichiers reçus (DISTRIB-3), le sondage (SONDAGE-2, SONDAGE-5), la
+  // demande d'aide et son état (AIDE-1, AIDE-4) et la conversation avec
+  // l'enseignant (CHAT-1, CHAT-5). Des textes courts, pour un collégien
+  // (AGENT-5).
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -13,6 +15,7 @@
   import type { PanelView } from '$shared/bindings/PanelView';
   import type { PanelRendu } from '$shared/bindings/PanelRendu';
   import PollQuestion from './PollQuestion.svelte';
+  import { comm } from './comm.svelte';
 
   let v = $state<PanelView | null>(null);
   let now = $state(Date.now());
@@ -23,6 +26,34 @@
   listen<PanelView>('panel', (e) => (v = e.payload));
   setInterval(() => (now = Date.now()), 15000);
   getCurrentWebview().onDragDropEvent((e) => (hover = e.payload.type === 'enter' || e.payload.type === 'over'));
+
+  const c = $derived(comm.v);
+  let text = $state('');
+  let thread: HTMLDivElement | undefined = $state();
+
+  // Ce que l'élève a sous les yeux est lu (CHAT-4).
+  $effect(() => {
+    if (c?.unread && document.hasFocus()) invoke('read_chat');
+  });
+  window.addEventListener('focus', () => comm.v?.unread && invoke('read_chat'));
+  $effect(() => {
+    c?.lines.length;
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  });
+
+  async function say(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      await invoke('say', { text });
+      text = '';
+    } catch {
+      // Le motif s'affiche sous la conversation (CHAT-5).
+    }
+  }
+
+  async function openFile(id: string) {
+    await invoke('open_received', { id }).catch(() => {});
+  }
 
   const tp = $derived(v?.tp ?? null);
   const current = $derived(tp && tp.current !== null ? tp.steps[tp.current] : null);
@@ -144,7 +175,41 @@
       </section>
     {/if}
 
-    {#if !tp && !v.ended && !v.files.length && !v.poll && !v.rendus.length}
+    {#if c?.in_session}
+      <section>
+        <h2>Aide</h2>
+        {#if c.help.t === 'waiting'}
+          <p class="help" role="status"><Icon name="hand" size={16} />Demande envoyée : en attente{c.help.rank ? (c.help.rank === 1 ? ', vous êtes le premier' : `, rang ${c.help.rank}`) : ''}.</p>
+          <div class="row"><button type="button" class="btn" onclick={() => invoke('set_help', { on: false })}>Annuler ma demande</button></div>
+        {:else}
+          {#if c.help.t === 'taken'}<p class="ok" role="status"><Icon name="check" size={15} />{c.teacher} a pris en compte votre demande.</p>{/if}
+          <div class="row"><button type="button" class="btn primary" onclick={() => invoke('set_help', { on: true })}><Icon name="hand" size={16} />Demander de l'aide</button></div>
+        {/if}
+      </section>
+
+      <section>
+        <h2>Conversation avec {c.teacher}</h2>
+        <div class="thread" bind:this={thread}>
+          {#each c.lines as l (l.id)}
+            <div class="bubble" class:me={!l.teacher}>
+              {#if l.message}<span class="tag">Message</span>{:else if l.all}<span class="tag">À toute la classe</span>{/if}
+              {l.text}
+              {#if l.file}<button type="button" class="link" onclick={() => openFile(l.file!.id)}><Icon name="file" size={13} />Ouvrir « {l.file.name} »</button>{/if}
+              <small>{l.teacher ? c.teacher : 'Vous'} · {hhmm(l.at_ms)}{!l.teacher && !l.sent ? ' · envoi en attente' : ''}</small>
+            </div>
+          {:else}
+            <p class="note">Écrivez à {c.teacher} : lui seul lit ce que vous écrivez ici.</p>
+          {/each}
+        </div>
+        <form class="inrow" onsubmit={say}>
+          <input bind:value={text} maxlength={c.max_chars} autocomplete="off" aria-label={`Message à ${c.teacher}`} placeholder={`Écrire à ${c.teacher}…`} />
+          <button class="btn" disabled={!text.trim()}>Envoyer</button>
+        </form>
+        {#if c.chat_error}<p class="warn" role="alert">{c.chat_error}</p>{/if}
+      </section>
+    {/if}
+
+    {#if !tp && !v.ended && !v.files.length && !v.poll && !v.rendus.length && !c?.in_session}
       <p class="note empty">Rien pour l'instant. Le TP, les fichiers et les sondages de {v.teacher || 'l’enseignant'} apparaîtront ici.</p>
     {/if}
     {#if v.ends_at_ms}<p class="note foot">Séance jusqu'à {hhmm(v.ends_at_ms)}{v.connected ? '' : ' · connexion avec l’enseignant interrompue'}</p>{/if}
@@ -167,7 +232,7 @@
   .time.late { color: var(--late); font-weight: 700; }
   .consigne { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
   .link { align-self: flex-start; background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font-size: 13px; }
-  .ok { color: var(--ok); font-weight: 700; }
+  .ok { color: var(--ok); font-weight: 700; display: flex; align-items: center; gap: 6px; }
   .file { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 6px 6px 10px; font-size: 14px; }
   .file small { display: block; color: var(--muted); font-size: 12px; }
   .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -186,4 +251,13 @@
   .row { display: flex; gap: 6px; }
   .empty { margin-top: 20px; text-align: center; }
   .foot { margin-top: auto; }
+  .help { display: flex; align-items: center; gap: 7px; font-weight: 700; color: var(--help); }
+  .thread { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; padding: 2px; }
+  .bubble { align-self: flex-start; max-width: 88%; background: var(--surface-2); border-radius: 10px 10px 10px 3px; padding: 6px 9px; overflow-wrap: anywhere; font-size: 14.5px; white-space: pre-wrap; }
+  .bubble.me { align-self: flex-end; background: var(--accent-soft); border-radius: 10px 10px 3px 10px; }
+  .bubble small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; white-space: normal; }
+  .bubble .link { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; color: var(--accent); margin-right: 5px; }
+  .inrow { display: flex; gap: 6px; }
+  .inrow input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; background: var(--surface); }
 </style>

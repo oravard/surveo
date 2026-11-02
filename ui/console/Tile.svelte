@@ -1,13 +1,14 @@
 <script lang="ts">
   // Tuile d'un poste (SPEC.md, AFF-2) : numéro, état toujours écrit en
   // toutes lettres (ACCES-4), libellé, restrictions en cours, avancement
-  // dans le TP (TP-8), et l'image de l'écran quand l'enseignant affiche
-  // les écrans (AFF-4). Un clic sélectionne (SEL-1) ; le menu court porte
+  // dans le TP (TP-8), demande d'aide et son rang (AIDE-2), message non lu
+  // (CHAT-4), écran montré à la classe (DIFF-3), et l'image de l'écran
+  // quand l'enseignant affiche les écrans (AFF-4). Un clic sélectionne (SEL-1) ; le menu court porte
   // les actions propres au poste (SEL-5). Un fichier glissé dessus lui est
   // distribué (DISTRIB-1).
   import Icon from '$shared/Icon.svelte';
   import type { StationView } from '$shared/bindings/StationView';
-  import { ui, selection, thumbs, call, distributeDropped } from './store.svelte';
+  import { ui, selection, thumbs, call, distributeDropped, openConv } from './store.svelte';
   import { outside } from './outside';
 
   let {
@@ -58,8 +59,12 @@
 
   /** Restrictions en cours, avec leur icône et leur nom (ACCES-4). */
   const flags = $derived.by(() => {
-    const f: { icon: 'pause' | 'globe' | 'appx' | 'wifioff' | 'clock' | 'file' | 'poll'; text: string; warn?: boolean }[] = [];
+    const f: { icon: 'pause' | 'globe' | 'appx' | 'wifioff' | 'clock' | 'file' | 'poll' | 'hand' | 'msg' | 'cast'; text: string; warn?: boolean; help?: boolean; label?: string }[] = [];
+    // La demande d'aide, le signal le plus urgent, vient en premier (ERGO-4).
+    if (station.help !== null) f.push({ icon: 'hand', text: `Demande d'aide, rang ${station.help}`, help: true, label: String(station.help) });
+    if (station.unread) f.push({ icon: 'msg', text: `${station.unread} message${station.unread > 1 ? 's' : ''} non lu${station.unread > 1 ? 's' : ''}`, help: true });
     if (station.state === 'off') return f;
+    if (station.sharing) f.push({ icon: 'cast', text: 'Écran montré à la classe' });
     if (station.tp?.late) f.push({ icon: 'clock', text: 'En retard sur l’étape', warn: true });
     if (station.pause !== null) f.push({ icon: 'pause', text: 'Écran en pause' });
     if (station.web_state.t === 'escaped') f.push({ icon: 'wifioff', text: 'Sorti du filtrage web', warn: true });
@@ -111,7 +116,7 @@
       <span class="t-num mono">{station.number}</span>
       {#if flags.length}
         <span class="t-flags">
-          {#each flags as f}<span class="flag" class:warn={f.warn} title={f.text}><Icon name={f.icon} size={12} /><span class="sr">{f.text}</span></span>{/each}
+          {#each flags as f}<span class="flag" class:warn={f.warn} class:help={f.help} title={f.text}><Icon name={f.icon} size={12} />{#if f.label}<b class="mono">{f.label}</b>{/if}<span class="sr">{f.text}</span></span>{/each}
         </span>
       {/if}
     </span>
@@ -147,6 +152,13 @@
           <Icon name={station.pause === null ? 'pause' : 'play'} size={15} />{station.pause === null ? 'Mettre en pause' : 'Reprendre l’écran'}
         </button>
         <button role="menuitem" data-pop-toggle onclick={openApps}><Icon name="appx" size={15} />Applications ouvertes…</button>
+        <button role="menuitem" onclick={() => { menu = false; openConv(station.member); }}><Icon name="msg" size={15} />Conversation{station.unread ? ` (${station.unread})` : ''}</button>
+        {#if station.help !== null}
+          <button role="menuitem" onclick={() => { menu = false; call('help_done', { member: station.member }); }}><Icon name="hand" size={15} />Demande d'aide traitée</button>
+        {/if}
+        <button role="menuitem" onclick={() => { menu = false; call(station.sharing ? 'stop_cast' : 'start_cast', station.sharing ? undefined : { members: [], source: station.member }); }}>
+          <Icon name="cast" size={15} />{station.sharing ? 'Arrêter de montrer son écran' : 'Montrer son écran à la classe'}
+        </button>
       {/if}
       {#if station.tp}
         <button role="menuitem" onclick={() => { menu = false; call('open_rendus', { member: station.member }); }}><Icon name="folder" size={15} />Ouvrir ses rendus</button>
@@ -175,6 +187,8 @@
   .t-flags { display: flex; gap: 3px; flex-wrap: wrap; }
   .flag { display: inline-flex; align-items: center; padding: 2px 5px; border-radius: 99px; background: var(--restrict-soft); color: var(--restrict); }
   .flag.warn { background: var(--late-soft); color: var(--late); }
+  .flag.help { background: var(--help-soft); color: var(--help); gap: 2px; }
+  .flag b { font-size: 11px; }
   .tile.paused { background: repeating-linear-gradient(135deg, var(--restrict-soft) 0 7px, var(--surface) 7px 14px); }
   .tile.sel.paused { background: repeating-linear-gradient(135deg, var(--restrict-soft) 0 7px, var(--accent-soft) 7px 14px); }
   .st-off .t-num { color: var(--muted); }
@@ -196,8 +210,9 @@
   }
   .more:hover { background: var(--surface-2); color: var(--ink); }
   .menu {
-    position: absolute; top: 30px; right: 4px; z-index: 20; background: var(--surface); border: 1px solid var(--line);
+    position: absolute; top: 30px; left: 4px; z-index: 20; background: var(--surface); border: 1px solid var(--line);
     border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2); padding: 4px; display: flex; flex-direction: column; min-width: 170px;
+    white-space: nowrap;
   }
   .menu button {
     display: flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 7px 9px; border-radius: 7px;

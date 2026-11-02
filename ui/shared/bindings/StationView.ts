@@ -43,4 +43,16 @@ files_total: number, files_received: number,
 /**
  * Le poste a répondu au sondage ouvert ; aucun : pas interrogé.
  */
-answered: boolean | null, };
+answered: boolean | null, 
+/**
+ * Rang de sa demande d'aide dans la file (AFF-2, AIDE-2).
+ */
+help: number | null, 
+/**
+ * Messages de l'élève pas encore lus par l'enseignant (CHAT-4).
+ */
+unread: number, 
+/**
+ * L'écran du poste est diffusé à la classe (DIFF-3).
+ */
+sharing: boolean, };

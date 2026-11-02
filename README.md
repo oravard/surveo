@@ -11,8 +11,9 @@ quand il le faut.
 > séance (plan de salle, miniatures des écrans, ouverture, prolongation et
 > clôture, retour des postes à leur état d'origine), la maîtrise de la
 > classe (écran en pause, filtrage web, applications interdites, mode
-> examen) et la pédagogie (modèles de TP, suivi des étapes, rendus,
-> distribution de fichiers, sondages).
+> examen), la pédagogie (modèles de TP, suivi des étapes, rendus,
+> distribution de fichiers, sondages) et la communication (messages,
+> conversation, demande d'aide, diffusion d'écran).
 
 ## Principes
 

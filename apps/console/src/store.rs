@@ -5,10 +5,10 @@
 //! | `etablissement.json` | clé d'établissement (secret, CONF-1) |
 //! | `console.json` | enseignant, identités de la console et du relais intégré (secret) |
 //! | `salles.json` | salles, postes et plans (SALLE-2, SALLE-3) |
-//! | `seance.json` | séance ouverte et ses restrictions, pour la reprendre si la console redémarre |
+//! | `seance.json` | séance ouverte, ses restrictions, sa pédagogie et ses conversations, pour la reprendre si la console redémarre ; effacé à la clôture (CHAT-6) |
 //! | `listes.json` | listes de sites et d'applications de l'enseignant (WEB-4, APP-4) |
 //! | `journal.jsonl` | restrictions appliquées, une par ligne (MAIT-4) |
-//! | `bibliotheque.json` | modèles de TP et sondages de l'enseignant (MODELE-3, SONDAGE-6) |
+//! | `bibliotheque.json` | modèles de TP, sondages et messages prédéfinis de l'enseignant (MODELE-3, SONDAGE-6, MSG-4) |
 //! | `fichiers/` | fichiers joints et distribués, nommés par leur empreinte SHA-256 |
 //! | `rendus.json` | rendus reçus par séance, et où ils sont rangés (RENDU-6) |
 //! | `reception/` | rendus en cours de réception |
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use surveo_identity::{load_json, save_json, EstablishmentFile, IdentityFile};
-use surveo_protocol::{FileOffer, MemberId, RoomId, SessionId, Step, WebPolicy};
+use surveo_protocol::{FileOffer, FileRef, MessageInfo, MemberId, RoomId, SessionId, Step, WebPolicy};
 
 /// Ce que la console sait d'elle-même.
 #[derive(Serialize, Deserialize, Clone)]
@@ -188,6 +188,65 @@ pub struct PollRun {
     pub answers: BTreeMap<MemberId, Vec<u16>>,
 }
 
+/// Message envoyé dans la séance (MSG-1), avec les postes qui ne l'ont
+/// pas encore reçu : il leur est renvoyé à leur retour (MSG-5).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SentMessage {
+    pub info: MessageInfo,
+    pub at_ms: u64,
+    pub waiting: BTreeSet<MemberId>,
+}
+
+/// Ligne de conversation (CHAT-1, CHAT-3).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ChatEntry {
+    pub id: String,
+    /// Conversation du poste ; aucun : écrite à toute la séance.
+    pub member: Option<MemberId>,
+    pub teacher: bool,
+    /// Message affiché au premier plan (MSG-2).
+    #[serde(default)]
+    pub message: bool,
+    pub text: String,
+    #[serde(default)]
+    pub file: Option<FileRef>,
+    pub at_ms: u64,
+}
+
+/// Demande d'aide en attente, dans l'ordre d'arrivée (AIDE-2).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct HelpRequest {
+    pub id: String,
+    pub member: MemberId,
+    pub at_ms: u64,
+}
+
+/// Zone de l'écran diffusée, en fractions de sa largeur et de sa hauteur
+/// (DIFF-1 ; SPEC.md, 4.8).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, ts_rs::TS)]
+#[ts(export)]
+pub struct Zone {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// Diffusion d'écran en cours (DIFF-1, DIFF-3) ; une seule à la fois.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CastRun {
+    pub id: String,
+    /// Poste dont l'écran est diffusé ; aucun : l'écran de l'enseignant.
+    pub source: Option<MemberId>,
+    /// Postes visés ; aucun : toute la séance, y compris les postes qui la
+    /// rejoignent plus tard.
+    pub to: Option<BTreeSet<MemberId>>,
+    /// Partie de l'écran de l'enseignant diffusée.
+    #[serde(default)]
+    pub zone: Option<Zone>,
+    pub at_ms: u64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Session {
     pub id: SessionId,
@@ -212,6 +271,20 @@ pub struct Session {
     pub files: Vec<Distribution>,
     #[serde(default)]
     pub poll: Option<PollRun>,
+    /// Messages qui attendent encore d'être remis (MSG-5).
+    #[serde(default)]
+    pub messages: Vec<SentMessage>,
+    /// Conversations de la séance (CHAT-1, CHAT-6).
+    #[serde(default)]
+    pub chat: Vec<ChatEntry>,
+    /// File des demandes d'aide (AIDE-2), et celles déjà traitées
+    /// (AIDE-3).
+    #[serde(default)]
+    pub help: Vec<HelpRequest>,
+    #[serde(default)]
+    pub help_taken: BTreeSet<String>,
+    #[serde(default)]
+    pub cast: Option<CastRun>,
 }
 
 /// Rendus reçus, par séance : de quoi ranger un rendu qui arrive après

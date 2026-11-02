@@ -14,7 +14,7 @@ par les identifiants de règles.
 | 1. Maquette | `maquette/console-surveo.html`, validée (SPEC.md, 9.10) | Fait |
 | 2. Prototypes techniques | Lever les risques techniques un par un (ci-dessous) | Fait |
 | 3. Architecture | Composants, protocole, organisation du code, à partir des résultats de la phase 2 | Validée ([Architecture](#architecture)) ; questions ouvertes reportées au développement |
-| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 3 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance)) |
+| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 4 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance)) |
 
 ### Phase 2 — prototypes techniques
 
@@ -128,8 +128,9 @@ les interfaces en TypeScript (VISION.md §8).
   (RENDU-3).
 - **Report pendant une déconnexion** : un message, un TP ou un fichier
   destiné à un poste momentanément absent lui parvient à son retour, tant
-  que la séance est ouverte (MSG-5, TP-2, DISTRIB-4). Voir « État et
-  stockage » pour savoir qui garde ces éléments en attente.
+  que la séance est ouverte (MSG-5, TP-2, DISTRIB-4). C'est la console
+  qui garde ces éléments et les renvoie à la reconnexion, le relais rien
+  (2.2, 3.1, 4.1).
 - **Familles de messages** (dérivées de SPEC) : présence et état des
   postes (SALLE-1, MODE-2) ; miniatures (chap. 1, AFF) ; restrictions
   (chap. 2 : pause, filtrage, fermeture d'application, mode examen) ;
@@ -203,11 +204,18 @@ pas le CPU mais la **bande passante** : ~10 classes écrans affichés
 ≈ ~40 Mbit/s agrégés, qu'un serveur absorbe aisément et qu'on peut
 répartir par établissement (RELAIS-3, VISION.md §6).
 
-**À mesurer avant de conclure** : la **diffusion d'écran** (DIFF-1, une
-source ré-émise vers 30 postes) et le **mode focus** (AFF-3, image plus
-grande et plus rapide à la demande) sont les opérations les plus lourdes
-et ne sont pas encore mesurées. Les chiffres ci-dessus ont été pris sur
-une seule machine, sans latence ni pertes de réseau réelles (7.1).
+**Diffusion d'écran** (DIFF-1, mesurée en 4.1) : une image part une
+fois de la console vers le relais, qui la remet à chaque poste. Pour 30
+postes, 4 images/s de 200 Ko : 187 Mbit/s en sortie du relais, toutes
+les images remises, 3 % d'un cœur. Le relais suit donc sans peine ; le
+**réseau de la salle** fixe la limite (un lien à 100 Mbit/s ne suffit
+pas pour un écran qui change sans cesse, les postes sautent alors des
+images). Un écran immobile ne repart que toutes les deux secondes.
+
+**À mesurer avant de conclure** : la taille réelle des images de
+diffusion d'un bureau ordinaire, et le **mode focus** (AFF-3, image plus
+grande et plus rapide à la demande). Les chiffres ci-dessus ont été pris
+sur une seule machine, sans latence ni pertes de réseau réelles (7.1).
 
 ### Identité et confiance
 
@@ -238,7 +246,9 @@ implémentation par OS (éprouvées par les prototypes `capture` et
 - **Capture** : Wayland (portail ScreenCast + PipeWire, jeton de
   restauration ; cadence à la demande sous GNOME/KDE, flux suspendu sous
   COSMIC — 1.1), X11 (`GetImage`), Windows (`xcap`, puis API de
-  duplication du bureau à étudier). Un seul écran en v1.
+  duplication du bureau à étudier). Un seul écran en v1. Deux réglages :
+  miniatures (320 pixels, une par seconde) et diffusion (1600 pixels,
+  4 images/s, zone choisie, image inchangée retenue — 4.1).
 - **Restrictions** : filtrage par proxy de l'utilisateur (WinINet sous
   Windows, `gsettings` sous Linux ; mode PAC sans droits d'administration,
   2.1), démarrage de session (clé `Run` / `~/.config/autostart`), écran en
@@ -321,8 +331,8 @@ formalisée à l'étape 8 (INST-7).
    `surveo-platform` (chap. 2).
 3. **Pédagogie** — fait ([3.1](#31-pédagogie-en-séance)) : modèles de
    TP, lancement et suivi, rendus, distribution, sondages (chap. 3).
-4. **Communication** : messages, conversation, demande d'aide, diffusion
-   d'écran (chap. 4).
+4. **Communication** — fait ([4.1](#41-communication-en-séance)) :
+   messages, conversation, demande d'aide, diffusion d'écran (chap. 4).
 5. **Rôles et confiance** : appairage, rôles, révocation, journal
    d'audit ; configuration poussée signée ; mises à jour signées
    (chap. 6, 7).
@@ -368,17 +378,18 @@ s'éclaircira en avançant).
   destinataire, morceau par morceau ; tailles maximales, retrait des
   fichiers distribués modifiés, ouverture du panneau élève et sondage
   unique confirmés par l'utilisateur (SPEC.md, 3.9).
+- 31 octobre 2026, à la tranche 4 : images de diffusion envoyées par la
+  console au relais une seule fois avec la liste des postes visés, et
+  réémission par la console de l'écran d'un poste diffusé ; limites de
+  la conversation, zone tracée sur l'aperçu, qualité de la diffusion et
+  fenêtre fermable chez l'élève confirmées par l'utilisateur (SPEC.md,
+  4.8).
 
 ### Questions ouvertes
 
 - Format des messages de contrôle : JSON en tranche 1 ; passer à un
   format compact (CBOR/MessagePack via `serde`) si une mesure le
   justifie.
-- Report pendant une déconnexion : la courte file de messages de séance
-  est-elle tenue par le relais ou seulement par la console responsable ?
-  Pour les restrictions, le TP, les fichiers et le sondage, la console
-  renvoie un état complet à la reconnexion (2.2, 3.1) ; reste la
-  question pour les messages du chapitre 4.
 - Chiffrement de bout en bout consoles ↔ postes : quelle portée en v1,
   et que doit encore voir le relais pour router (6.10, 8.12) ?
 - Ce qui arrive à la séance si la console responsable se ferme en cours
@@ -1147,6 +1158,217 @@ pas que les fichiers distribués seraient retirés.
   session.
 - Pas de conservation limitée des rendus (CONSERV-2, chap. 8) : ils
   restent tant que l'enseignant ne les supprime pas.
+
+## 4. Communication
+
+### 4.1 Communication en séance
+
+Quatrième tranche de la phase 4 : messages, conversation, demande d'aide
+et diffusion d'écran. Elle s'appuie sur les tranches 1 à 3. Version
+0.4.0, protocole 4 : un agent 0.3 est refusé par la console avec le
+motif « version incompatible ».
+
+**Règles couvertes** : MSG-1 à MSG-5 ; CHAT-1 à CHAT-6 ; AIDE-1 à
+AIDE-4 ; DIFF-1 à DIFF-6 ; AFF-2 (demande d'aide) ; SEL-3 (message),
+SEL-5 (conversation) ; PANNEAU-1 (aide, diffusion, conversations) ;
+ESPACE-1 (messages prédéfinis) ; AGENT-3, AGENT-4 (message) ; EXAM-2
+(la conversation reste possible en examen) ; RETOUR-2 (messages en
+attente). COMM-1, COMM-2 et DIFF-4 sont prévus dans l'agent et testés,
+mais pas éprouvés faute de poste personnel. Hors de la tranche : mode
+projection (PROJ), repli du panneau (PANNEAU-2), noms d'élèves (ELEVE).
+
+**Messages** (protocole 4) :
+
+| Sens | Messages |
+|---|---|
+| Console → postes | `Message` (texte, fichier distribué auquel il renvoie), `Chat` (lignes à ajouter à la conversation, ou toute la conversation à la reconnexion), `Help` (rang de la demande d'aide, ou « prise en compte »), `Cast` (diffusion reçue, diffusion dont le poste est la source, ou aucune) |
+| Poste → consoles | `Status` porte en plus la demande d'aide en cours et le partage de l'écran (éteint, accord demandé, en cours, refusé, impossible) ; `Say` (ligne de l'élève) |
+| Binaire | `Cast` : identifiant de la diffusion et image JPEG, de la source vers la console, puis de la console vers les postes |
+
+Une ligne de conversation porte son ancienneté, pas une heure : le poste
+en tire l'heure affichée sur sa propre horloge, comme pour la séance.
+
+**Le relais** (`crates/surveo-relay-core`) reste sans état : une image
+de diffusion lui arrive une seule fois de la console, avec la liste des
+postes visés (`encode_fanout_frame`), et il la remet à chacun. Comme
+pour les miniatures, il ne garde pour chaque destinataire que la plus
+récente : un poste lent saute des images au lieu d'en accumuler. Ce
+qu'un poste envoie, texte ou image, ne va qu'aux consoles (CHAT-2).
+
+**La console** (`apps/console/src/engine/comm.rs`) tient la
+communication avec la séance (`seance.json`, effacé à la clôture :
+CHAT-6, DIFF-5) :
+
+- Messages : envoyés à la sélection ou à toute la séance, acquittés
+  poste par poste ; un message non acquitté reste en attente et repart
+  au retour du poste, tant que la séance est ouverte (MSG-5). Le retour
+  dit « Message : envoyé à 23 postes · 1 en attente (poste 07), remis à
+  son retour », et le panneau garde les messages en attente (RETOUR-2).
+  Le fichier auquel renvoie un message doit avoir été distribué à tous
+  les postes visés (MSG-3). Chaque message entre aussi dans la
+  conversation des postes, pour être relu. Messages prédéfinis dans la
+  bibliothèque (`bibliotheque.json`, MSG-4).
+- Conversation : un fil par poste, et les lignes écrites à toute la
+  séance (annonces, messages à toute la salle), qui entrent dans le fil
+  de chaque poste, y compris d'un poste qui rejoint la séance plus tard
+  (CHAT-3). La ligne d'un élève lui est renvoyée, ce qui lui confirme sa
+  réception ; une ligne proposée de nouveau après une coupure n'est pas
+  ajoutée deux fois. L'élève est limité par son agent (CHAT-5) ; la
+  console écarte en plus ce qui dépasse 500 caractères ou 10 lignes par
+  30 s. Les lignes non lues sont comptées par poste ; répondre, ou ouvrir
+  la conversation, les marque lues.
+- Demandes d'aide : la file, dans l'ordre d'arrivée (AIDE-2), est
+  enregistrée avec la séance ; chaque poste reçoit son rang quand il
+  change. « Traité » lève la demande (AIDE-3) et la note comme traitée :
+  un poste qui l'annonce encore, faute d'avoir reçu la nouvelle, ne
+  rentre pas dans la file. Une demande absente de l'état du poste a été
+  annulée par l'élève.
+- Diffusion : une seule à la fois, l'écran de l'enseignant ou celui d'un
+  poste (DIFF-3), vers la sélection ou toute la séance ; en lancer une
+  autre la remplace. La source d'un écran de poste reçoit `Cast` avec
+  `send`, et le nom de l'enseignant qui le montre. Un refus de l'élève
+  ou une capture impossible arrête la diffusion et le dit à
+  l'enseignant. La zone diffusée de l'écran de l'enseignant (fractions
+  de sa largeur et de sa hauteur) est rangée avec la diffusion.
+
+**L'application de la console** (`apps/console/src/main.rs`) capture
+l'écran de l'enseignant tant qu'il le diffuse, avec la capture de
+`surveo-platform` en mode diffusion : 1600 pixels de large, 4 images/s
+au plus, une image inchangée renvoyée seulement toutes les deux
+secondes, la zone appliquée avant la réduction (SPEC.md, 4.8). Sous
+Wayland, l'accord est demandé par le portail puis retenu
+(`jeton-capture.txt`). L'image d'un poste diffusé est réémise vers les
+autres postes et donne aussi sa miniature à la tuile, une par seconde.
+La dernière image, pour l'aperçu, est servie à l'interface par le
+protocole `cast` (pas de base 64), annoncée par l'événement
+`cast-frame`.
+
+**L'agent** (`apps/agent/src/comm.rs`) n'écrit rien sur le poste : la
+console lui renvoie sa conversation s'il redémarre.
+
+- Message : au premier plan (AGENT-4), une seule fois même renvoyé ;
+  « J'ai compris » le referme (MSG-2). Le fichier auquel il renvoie
+  s'ouvre depuis le message, ou depuis la conversation (MSG-3).
+- Conversation : les limites de CHAT-5 (500 caractères, 5 messages par
+  30 s) sont tenues ici, avec le message de SPEC.md ; une ligne écrite
+  pendant une coupure part au retour de la connexion, et reste « envoi
+  en attente » jusqu'à sa confirmation. Un nouveau message de
+  l'enseignant donne une notification discrète et une pastille sur
+  l'indicateur (CHAT-4).
+- Aide : un identifiant de demande dans l'état du poste ; l'élève voit
+  son rang, puis « M. Durand a pris en compte votre demande » (AIDE-4).
+- Diffusion reçue : fenêtre ordinaire, que l'élève agrandit, réduit ou
+  ferme ; fermée, l'indicateur propose « Voir la diffusion » tant
+  qu'elle dure (DIFF-2, DIFF-6). Images servies à la fenêtre par le
+  protocole `cast`.
+- Écran du poste diffusé : la capture des miniatures cède la place à la
+  capture de diffusion (sous Wayland, une seule capture à la fois
+  reprend l'accord retenu), puis revient à l'arrêt. L'indicateur le dit
+  pendant toute la diffusion : « M. Durand montre votre écran à la
+  classe. » (DIFF-3). Sur un poste personnel, une fenêtre demande
+  l'accord de l'élève à chaque diffusion ; sans accord, rien ne part
+  (DIFF-4). Une capture qui échoue n'est pas relancée en boucle.
+
+**Interface de la console** (`ui/console`) :
+
+- Barre d'actions : « Message » à côté de « Pause » (SEL-3), avec les
+  messages prédéfinis, un fichier distribué auquel renvoyer, et
+  « Enregistrer comme prédéfini ». « Plus » : « Diffuser mon écran » (ou
+  l'arrêter), « Montrer l'écran d'un poste » (un seul poste
+  sélectionné).
+- Bandeau de la diffusion en cours, avec « Arrêter la diffusion » et le
+  nombre de postes qui la reçoivent.
+- Panneau : demandes d'aide dans l'ordre, avec depuis quand, « Traité »
+  et « Écrire » ; diffusion avec son aperçu, la zone à tracer dessus et
+  « Tout l'écran » ; messages en attente ; conversations (la plus
+  récemment active d'abord, non lus marqués), fil d'un poste ou de toute
+  la séance.
+- Tuile : main levée avec le rang, message non lu, écran montré ; menu
+  court : « Conversation », « Demande d'aide traitée », « Montrer son
+  écran à la classe » (SEL-5). Le menu s'ouvre vers la droite, pour ne
+  pas sortir du plan à la première colonne.
+- Préparer : « Messages prédéfinis » (ajouter, modifier, supprimer).
+- La confirmation de clôture dit que la diffusion s'arrête et que les
+  conversations seront effacées.
+
+**Interface de l'agent** (`ui/agent`) : l'indicateur (680 pixels de
+large) porte « Aide » (« Rang 2 » pendant l'attente), la pastille des
+messages non lus sur « Surveo », « Voir la diffusion », et la ligne du
+partage de l'écran. Le panneau élève gagne l'aide et la conversation.
+Fenêtres `#message`, `#cast` et `#consent`.
+
+**Tests** (`cargo test`, 123, et une mesure ignorée par défaut) :
+protocole (trames de diffusion vers plusieurs postes) ; relais réel
+(une image remise aux seuls postes visés, la plus récente seulement pour
+un poste lent, écran d'un poste monté vers la console ; aucun message
+d'un poste ne parvient à un autre, même déguisé en commande) ;
+plateforme (zone qui garde ses proportions, image inchangée retenue) ;
+console (message aux présents puis à l'absent à son retour et une seule
+fois, fichier non distribué à tous refusé, conversations privées et
+annonces, poste qui arrive, débit, effacement à la clôture ; file d'aide
+dans l'ordre, la première traitée sans toucher la seconde, annulation,
+rang renvoyé après reconnexion ; diffusion de l'enseignant en une trame,
+zone bornée, poste qui arrive, arrêt ; écran d'un poste réémis vers les
+autres, remplacement, refus de l'élève, fin à la clôture ; messages
+prédéfinis) ; agent (message affiché une fois, conversation pendant une
+coupure puis confirmée, limites, notification, aide, accord du poste
+personnel demandé à chaque diffusion, fenêtre fermée puis diffusion
+arrêtée) ; et la séance de bout en bout, étendue au message, à la
+conversation, à la demande d'aide, à la diffusion de l'enseignant, au
+partage de l'écran du poste (puis retour des miniatures) et à la
+clôture.
+
+**Mesure de la diffusion** (`measure_cast_to_30_stations`, 2 novembre
+2026, version optimisée, sur le poste de développement) : relais réel,
+30 postes en TLS, 4 images/s de 200 Ko pendant 10 s : 1200 images sur
+1200 remises, 1 ms de latence moyenne, 23,4 Mo/s (187 Mbit/s) en sortie
+du relais, 3 % d'un cœur pour le relais et les 30 postes simulés. Voir
+« Dimensionnement ».
+
+**Vérifié dans l'interface réelle** (2 novembre 2026, Fedora 44, écran X
+virtuel avec le gestionnaire de fenêtres xfwm4, console et deux agents
+sur le même poste, pilotés au clic) : demande d'aide des deux postes,
+rangs sur les indicateurs, file dans le panneau et main levée sur les
+tuiles, première demande traitée (« M. Durand a pris en compte votre
+demande ») et la seconde passée au rang 1 ; message prédéfini enregistré
+puis envoyé, au premier plan sur les deux postes avec le nom de
+l'enseignant, et dans les conversations ; ligne de l'élève reçue et
+confirmée, marque sur la tuile, réponse de l'enseignant, notification et
+pastille chez l'élève ; diffusion de l'écran de l'enseignant (capture
+X11 réelle) reçue par 2/2, fenêtre fermée puis rouverte par « Voir la
+diffusion », zone tracée sur l'aperçu, agrandie et lisible chez l'élève ;
+écran du poste 01 montré à la classe, indicateur « M. Durand montre
+votre écran à la classe. », reçu par le poste 02 ; clôture : fenêtres
+retirées, `seance.json` effacé ; message envoyé à un poste arrêté
+brutalement (« 1 en attente (poste 02), remis à son retour »), reçu à
+son redémarrage.
+
+Quatre défauts trouvés ainsi et corrigés : deux verrous pris dans une
+même expression (`status()` de l'agent) bloquaient l'agent ; le menu
+court de la tuile de la première colonne sortait du plan ; une
+conversation ouverte restait affichée dans la séance suivante ; la
+confirmation de clôture ne disait pas que la diffusion s'arrête et que
+les conversations sont effacées.
+
+**Limites, à éprouver en salle**
+
+- Windows : agent et console compilés, la diffusion et la capture de
+  l'écran de l'enseignant pas encore lancées sous Windows. Wayland : la
+  capture de diffusion reprend le code de 1.1, non revérifiée.
+- Débit : 4 images de 1600 pixels par seconde vers 30 postes, c'est
+  jusqu'à 187 Mbit/s si chaque image pèse 200 Ko (écran qui change
+  sans cesse) ; un réseau à 100 Mbit/s sature alors, et les postes
+  sautent des images. Un écran immobile ne repart que toutes les deux
+  secondes. La taille réelle des images d'un bureau est à mesurer en
+  salle ; une cadence adaptée au réseau pourrait suivre.
+- L'écran d'un poste diffusé passe par la console, qui le réémet : avec
+  un relais hébergé, il traverserait deux fois le lien de la console.
+- Les notifications de l'agent gardent l'icône du cadenas, même pour un
+  message de l'enseignant.
+- Dans l'environnement d'essai, les fenêtres de l'agent mettent une
+  vingtaine de secondes à s'afficher (portail injoignable, comme en
+  3.1).
+- Mode projection (PROJ-2 : conversations masquées) pas encore fait.
 
 ## 5. IA
 

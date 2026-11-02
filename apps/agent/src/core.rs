@@ -7,8 +7,10 @@
 //! séance (RESTR-3, DEMAR-2) ; la console le relie à la séance ouverte de
 //! sa salle dès qu'il se connecte (REJ-1), et lui renvoie ses restrictions
 //! ([`crate::restrict`]), son TP, ses fichiers et le sondage
-//! ([`crate::peda`]).
+//! ([`crate::peda`]), sa conversation et la diffusion en cours
+//! ([`crate::comm`]).
 
+use crate::comm::{Comm, CommView};
 use crate::peda::{PanelView, Peda};
 use crate::restrict::{Restrictor, RestrictionsView};
 use crate::setup;
@@ -65,6 +67,11 @@ pub trait Ui: Send + Sync + 'static {
     /// Ouvrir le panneau élève, sans prendre le premier plan : lancement
     /// d'un TP, consignes d'une étape en retard (MODELE-2), fin du TP.
     fn show_panel(&self) {}
+    /// Messages au premier plan (MSG-2), conversation, demande d'aide et
+    /// diffusion (chap. 4).
+    fn comm(&self, _v: &CommView) {}
+    /// Image de la diffusion reçue (DIFF-2).
+    fn cast_frame(&self, _jpeg: &[u8]) {}
 }
 
 pub struct AgentSetup {
@@ -97,39 +104,86 @@ impl AgentSetup {
     }
 }
 
-/// Ce que l'élève fait depuis le panneau élève (AGENT-3).
+/// Ce que l'élève fait depuis le panneau élève et les fenêtres de
+/// l'agent (AGENT-3).
 #[derive(Clone)]
-pub struct Student(Arc<Mutex<Peda>>);
+pub struct Student {
+    peda: Arc<Mutex<Peda>>,
+    comm: Arc<Mutex<Comm>>,
+}
 
 impl Student {
     pub fn view(&self) -> PanelView {
-        self.0.lock().unwrap().view(now_ms())
+        self.peda.lock().unwrap().view(now_ms())
     }
 
     pub fn set_step(&self, step: u16, done: bool) {
-        self.0.lock().unwrap().set_step(step, done, now_ms());
+        self.peda.lock().unwrap().set_step(step, done, now_ms());
     }
 
     /// Dépose un rendu ; rend le refus, en mots simples (RENDU-7, RENDU-8).
     pub fn submit(&self, path: &Path) -> Result<(), String> {
-        crate::peda::submit(&self.0, path, now_ms)
+        crate::peda::submit(&self.peda, path, now_ms)
     }
 
     pub fn answer(&self, choices: Vec<u16>) {
-        self.0.lock().unwrap().answer(choices, now_ms());
+        self.peda.lock().unwrap().answer(choices, now_ms());
     }
 
     pub fn dismiss_poll(&self) {
-        self.0.lock().unwrap().dismiss_poll(now_ms());
+        self.peda.lock().unwrap().dismiss_poll(now_ms());
     }
 
     pub fn file_path(&self, id: &str) -> Option<PathBuf> {
-        self.0.lock().unwrap().file_path(id)
+        self.peda.lock().unwrap().file_path(id)
     }
 
     pub fn folder(&self) -> Option<PathBuf> {
-        self.0.lock().unwrap().folder()
+        self.peda.lock().unwrap().folder()
     }
+
+    pub fn comm(&self) -> CommView {
+        self.comm.lock().unwrap().view()
+    }
+
+    pub fn dismiss_message(&self, id: &str) {
+        self.comm.lock().unwrap().dismiss_message(id);
+    }
+
+    /// Écrit à l'enseignant ; rend le refus, en mots simples (CHAT-5).
+    pub fn say(&self, text: &str) -> Result<(), String> {
+        self.comm.lock().unwrap().say(text, now_ms())
+    }
+
+    pub fn read_chat(&self) {
+        self.comm.lock().unwrap().read_chat();
+    }
+
+    pub fn ask_help(&self) {
+        self.comm.lock().unwrap().ask_help();
+    }
+
+    pub fn cancel_help(&self) {
+        self.comm.lock().unwrap().cancel_help();
+    }
+
+    pub fn hide_cast(&self, hidden: bool) {
+        self.comm.lock().unwrap().hide_cast(hidden);
+    }
+
+    /// Accord ou refus de l'élève d'un poste personnel (DIFF-4).
+    pub fn consent(&self, accept: bool) {
+        self.comm.lock().unwrap().consent(accept);
+    }
+}
+
+/// Ce que la capture de l'écran sert.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Capturing {
+    /// Miniatures pour la console (AFF-4).
+    Thumbs,
+    /// Écran du poste diffusé à la classe (DIFF-3).
+    Share(String),
 }
 
 struct Active {
@@ -146,16 +200,23 @@ struct Agent {
     session: Option<Active>,
     /// L'enseignant affiche les écrans (AFF-4).
     screens: bool,
-    capture: Option<Capture>,
+    capture: Option<(Capturing, Capture)>,
     /// Numéro de la capture en cours, pour écarter les images d'une
     /// capture déjà arrêtée.
     generation: u64,
     screen: ScreenState,
+    /// État de la capture de l'écran partagé (DIFF-3).
+    share: ShareState,
+    /// Capture qui a échoué : elle n'est pas relancée en boucle, mais à la
+    /// prochaine demande ou à la prochaine connexion.
+    failed: Option<Capturing>,
     frames_tx: mpsc::Sender<(u64, CaptureEvent)>,
     frames_rx: mpsc::Receiver<(u64, CaptureEvent)>,
     restrictor: Arc<Mutex<Restrictor>>,
     peda: Arc<Mutex<Peda>>,
-    /// Messages du TP, des rendus et du sondage à envoyer.
+    comm: Arc<Mutex<Comm>>,
+    /// Messages du TP, des rendus, du sondage et de la conversation à
+    /// envoyer.
     peda_rx: mpsc::UnboundedReceiver<AgentMsg>,
     /// Signale un changement de l'état annoncé, trouvé par les
     /// vérifications périodiques ou venu de l'élève.
@@ -169,6 +230,12 @@ enum Reply {
     Chunk(Vec<u8>),
 }
 
+/// Ce qu'un événement de capture fait partir vers le relais.
+enum Outgoing {
+    Status,
+    Frame(BinKind, Vec<u8>),
+}
+
 /// Prépare l'agent : rend la poignée du panneau élève, et la tâche qui
 /// fait tourner l'agent indéfiniment.
 pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Future<Output = Result<()>> + Send)> {
@@ -178,10 +245,11 @@ pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Futu
     crate::restrict::restore_leftovers(&setup.dir, setup.proxy.as_ref());
     let (changes_tx, changes_rx) = mpsc::channel(4);
     let (peda_tx, peda_rx) = mpsc::unbounded_channel();
+    let comm = Arc::new(Mutex::new(Comm::new(ui.clone(), setup.info.kind, peda_tx.clone(), changes_tx.clone())));
     let peda = Peda::new(ui.clone(), setup.dir.clone(), setup.files_dir.clone(), setup.info.kind, peda_tx, changes_tx.clone(), now_ms());
     let peda = Arc::new(Mutex::new(peda));
     let restrictor = Arc::new(Mutex::new(Restrictor::new(ui.clone(), setup.dir.clone(), setup.proxy.clone())));
-    let student = Student(peda.clone());
+    let student = Student { peda: peda.clone(), comm: comm.clone() };
     let run = async move {
         let (frames_tx, frames_rx) = mpsc::channel(2);
         {
@@ -207,10 +275,13 @@ pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Futu
             capture: None,
             generation: 0,
             screen: ScreenState::Off,
+            share: ShareState::Off,
+            failed: None,
             frames_tx,
             frames_rx,
             restrictor,
             peda,
+            comm,
             peda_rx,
             changes_rx,
         };
@@ -244,7 +315,9 @@ impl Agent {
                         log::info!("connexion au relais perdue : {e:#}");
                     }
                     self.peda.lock().unwrap().set_connected(false, now_ms());
+                    self.comm.lock().unwrap().set_connected(false);
                     self.stop_capture();
+                    self.failed = None;
                 }
                 Err(e) => {
                     log::info!("relais non joint : {e:#}");
@@ -310,13 +383,12 @@ impl Agent {
 
     async fn serve(&mut self, ws: ClientWs) -> Result<()> {
         let (mut sink, mut stream) = ws.split();
-        if self.session.is_some() && self.screens {
-            self.start_capture();
-        }
+        self.sync_capture();
         // Ce qui attendait pendant la coupure est reconstitué à neuf.
         while self.peda_rx.try_recv().is_ok() {}
         send(&mut sink, &self.status()).await?;
-        let resume = self.peda.lock().unwrap().set_connected(true, now_ms());
+        let mut resume = self.peda.lock().unwrap().set_connected(true, now_ms());
+        resume.extend(self.comm.lock().unwrap().set_connected(true));
         for m in resume {
             send(&mut sink, &m).await?;
         }
@@ -333,11 +405,20 @@ impl Agent {
                     let t = match msg {
                         WsMessage::Text(t) => t,
                         WsMessage::Binary(b) => {
-                            // Morceau d'un fichier distribué (DISTRIB-4).
-                            if let Some((BinKind::Chunk, payload)) = decode_agent_frame(&b) {
-                                if let Some((file, offset, data)) = decode_chunk(payload) {
-                                    self.peda.lock().unwrap().chunk(file, offset, data, now_ms());
+                            match decode_agent_frame(&b) {
+                                // Morceau d'un fichier distribué (DISTRIB-4).
+                                Some((BinKind::Chunk, payload)) => {
+                                    if let Some((file, offset, data)) = decode_chunk(payload) {
+                                        self.peda.lock().unwrap().chunk(file, offset, data, now_ms());
+                                    }
                                 }
+                                // Image de la diffusion reçue (DIFF-2).
+                                Some((BinKind::Cast, payload)) => {
+                                    if let Some((cast, jpeg)) = decode_cast(payload) {
+                                        self.comm.lock().unwrap().cast_frame(cast, jpeg);
+                                    }
+                                }
+                                _ => {}
                             }
                             continue;
                         }
@@ -352,27 +433,20 @@ impl Agent {
                         Reply::Msg(m) => send(&mut sink, &m).await?,
                         Reply::Chunk(c) => sink.send(WsMessage::Binary(encode_agent_frame(BinKind::Chunk, &c).into())).await?,
                     }
+                    self.sync_capture();
                     let after = self.status();
                     if after != before {
                         send(&mut sink, &after).await?;
                     }
                 }
                 Some((generation, ev)) = self.frames_rx.recv() => {
-                    if generation != self.generation || self.capture.is_none() {
+                    if generation != self.generation {
                         continue;
                     }
-                    match ev {
-                        CaptureEvent::Frame(jpeg) => {
-                            if self.screen != ScreenState::On {
-                                self.screen = ScreenState::On;
-                                send(&mut sink, &self.status()).await?;
-                            }
-                            sink.send(WsMessage::Binary(encode_agent_frame(BinKind::Thumbnail, &jpeg).into())).await?;
-                        }
-                        CaptureEvent::Failed(reason) => {
-                            self.capture = None;
-                            self.screen = ScreenState::Unavailable { reason };
-                            send(&mut sink, &self.status()).await?;
+                    for out in self.capture_event(ev) {
+                        match out {
+                            Outgoing::Status => send(&mut sink, &self.status()).await?,
+                            Outgoing::Frame(kind, payload) => sink.send(WsMessage::Binary(encode_agent_frame(kind, &payload).into())).await?,
                         }
                     }
                 }
@@ -381,6 +455,8 @@ impl Agent {
                     send(&mut sink, &self.status()).await?;
                 }
                 Some(()) = self.changes_rx.recv() => {
+                    // L'élève a pu accepter de partager son écran (DIFF-4).
+                    self.sync_capture();
                     send(&mut sink, &self.status()).await?;
                 }
                 Some(m) = self.peda_rx.recv() => {
@@ -391,6 +467,10 @@ impl Agent {
     }
 
     fn status(&self) -> AgentMsg {
+        let (help, share) = {
+            let c = self.comm.lock().unwrap();
+            (c.help_id(), c.share_state(&self.share))
+        };
         let p = self.peda.lock().unwrap();
         AgentMsg::Status {
             session: self.session.as_ref().map(|s| s.info.id.clone()),
@@ -398,6 +478,8 @@ impl Agent {
             web: self.restrictor.lock().unwrap().web_state(),
             tp: p.progress(now_ms()),
             files: p.received_ids(),
+            help,
+            share,
         }
     }
 
@@ -435,12 +517,8 @@ impl Agent {
                 if self.session.is_none() {
                     return (false, Some("hors séance".into()));
                 }
+                // La capture suit après la commande (`sync_capture`).
                 self.screens = on;
-                if on && self.capture.is_none() {
-                    self.start_capture();
-                } else if !on {
-                    self.stop_capture();
-                }
                 (true, None)
             }
             Command::Identify { number, seconds } => {
@@ -481,7 +559,25 @@ impl Agent {
                 self.peda.lock().unwrap().set_poll(poll, now_ms());
                 (true, None)
             }
-            Command::Tp { .. } | Command::Files { .. } | Command::Poll { .. } => (false, Some("hors séance".into())),
+            Command::Message { session, message } if self.in_session(&session) => {
+                self.comm.lock().unwrap().message(message, now_ms());
+                (true, None)
+            }
+            Command::Chat { session, lines } if self.in_session(&session) => {
+                self.comm.lock().unwrap().chat(lines, now_ms());
+                (true, None)
+            }
+            Command::Help { session, request, state } if self.in_session(&session) => {
+                self.comm.lock().unwrap().help_state(&request, state, now_ms());
+                (true, None)
+            }
+            Command::Cast { session, cast } if self.in_session(&session) => {
+                self.comm.lock().unwrap().cast(cast);
+                (true, None)
+            }
+            Command::Tp { .. } | Command::Files { .. } | Command::Poll { .. } | Command::Message { .. } | Command::Chat { .. } | Command::Help { .. } | Command::Cast { .. } => {
+                (false, Some("hors séance".into()))
+            }
             // Un rendu reçu après la séance est accusé quand même (RENDU-3).
             Command::Receipt { rendu, error } => {
                 self.peda.lock().unwrap().receipt(&rendu, error, now_ms());
@@ -514,6 +610,7 @@ impl Agent {
         }
         self.restrictor.lock().unwrap().begin(&info.teacher);
         self.peda.lock().unwrap().begin(&info, now_ms());
+        self.comm.lock().unwrap().begin(&info);
         self.session = Some(Active { info, deadline, view });
     }
 
@@ -523,6 +620,7 @@ impl Agent {
     fn leave_session(&mut self) {
         self.restrictor.lock().unwrap().clear();
         self.peda.lock().unwrap().end(now_ms());
+        self.comm.lock().unwrap().end();
         if let Some(s) = self.session.take() {
             log::info!("séance {} quittée : poste dans son état d'origine", s.info.id);
         }
@@ -531,24 +629,92 @@ impl Agent {
         self.ui.session(None);
     }
 
-    fn start_capture(&mut self) {
+    /// Ce que la capture doit servir : l'écran partagé à la classe
+    /// (DIFF-3), sinon les miniatures si l'enseignant affiche les écrans
+    /// (AFF-4), sinon rien. Sous Wayland, une seule capture à la fois
+    /// reprend l'accord mémorisé par le jeton.
+    fn sync_capture(&mut self) {
+        let wanted = if self.session.is_none() {
+            None
+        } else if let Some(id) = self.comm.lock().unwrap().wanted_share() {
+            Some(Capturing::Share(id))
+        } else if self.screens {
+            Some(Capturing::Thumbs)
+        } else {
+            None
+        };
+        if self.capture.as_ref().map(|c| &c.0) == wanted.as_ref() {
+            return;
+        }
+        // Une capture devenue impossible n'est pas relancée en boucle.
+        if wanted.is_some() && self.failed == wanted && self.capture.is_none() {
+            return;
+        }
+        self.failed = None;
+        self.stop_capture();
+        match wanted {
+            Some(what) => self.start_capture(what),
+            None => {}
+        }
+    }
+
+    fn start_capture(&mut self, what: Capturing) {
         self.generation += 1;
         let (tx, generation) = (self.frames_tx.clone(), self.generation);
-        let mut opts = CaptureOptions::thumbnails(self.setup.dir.join(setup::TOKEN_FILE));
+        let token = self.setup.dir.join(setup::TOKEN_FILE);
+        let mut opts = match what {
+            Capturing::Thumbs => CaptureOptions::thumbnails(token),
+            Capturing::Share(_) => CaptureOptions::cast(token),
+        };
         opts.synthetic = self.setup.synthetic_screen;
-        self.screen = ScreenState::Starting;
-        self.capture = Some(capture::start(
+        match what {
+            Capturing::Thumbs => self.screen = ScreenState::Starting,
+            Capturing::Share(_) => self.share = ShareState::On,
+        }
+        let cap = capture::start(
             opts,
             Arc::new(move |ev| {
                 // Une image en retard est perdue plutôt que d'encombrer la file.
                 let _ = tx.try_send((generation, ev));
             }),
-        ));
+        );
+        self.capture = Some((what, cap));
     }
 
     fn stop_capture(&mut self) {
         self.capture = None;
         self.screen = ScreenState::Off;
+        self.share = ShareState::Off;
+    }
+
+    /// Image ou échec de la capture en cours : la trame à envoyer, et
+    /// l'état du poste s'il a changé.
+    fn capture_event(&mut self, ev: CaptureEvent) -> Vec<Outgoing> {
+        let Some((what, _)) = &self.capture else { return vec![] };
+        let what = what.clone();
+        let mut out = vec![];
+        match ev {
+            CaptureEvent::Frame(jpeg) => match what {
+                Capturing::Thumbs => {
+                    if self.screen != ScreenState::On {
+                        self.screen = ScreenState::On;
+                        out.push(Outgoing::Status);
+                    }
+                    out.push(Outgoing::Frame(BinKind::Thumbnail, jpeg));
+                }
+                Capturing::Share(id) => out.push(Outgoing::Frame(BinKind::Cast, encode_cast(&id, &jpeg))),
+            },
+            CaptureEvent::Failed(reason) => {
+                self.capture = None;
+                self.failed = Some(what.clone());
+                match what {
+                    Capturing::Thumbs => self.screen = ScreenState::Unavailable { reason },
+                    Capturing::Share(_) => self.share = ShareState::Unavailable { reason },
+                }
+                out.push(Outgoing::Status);
+            }
+        }
+        out
     }
 }
 

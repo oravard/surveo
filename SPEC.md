@@ -826,6 +826,20 @@ ne transite directement d'un poste élève à un autre.
   ordonnée, notification discrète d'un nouveau message plutôt qu'une
   fenêtre imposée.
 
+31 octobre 2026, à la réalisation (IMPL.md, 4.1), décisions de
+l'utilisateur :
+
+- Limites des messages de l'élève (CHAT-5) : 500 caractères par
+  message, 5 messages par 30 secondes.
+- La partie d'écran diffusée (DIFF-1) se choisit en traçant une zone
+  sur l'aperçu de la diffusion, dans le panneau de la console ; la
+  diffusion part en plein écran.
+- Qualité de la diffusion : 4 images par seconde au plus, 1600 pixels
+  de large ; une image inchangée n'est pas renvoyée.
+- L'élève peut fermer ou réduire la fenêtre de diffusion (DIFF-6) ;
+  l'indicateur de séance propose de la rouvrir tant que la diffusion
+  dure.
+
 ### 4.9 Questions ouvertes
 
 - Pièces jointes dans la conversation (image, fichier), ou texte seul ?

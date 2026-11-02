@@ -29,7 +29,7 @@ log = "0.4"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 tauri.workspace = true
 tauri-plugin-dialog = "2"
-surveo-protocol.workspace = true
+surveo-protocol = { workspace = true, features = ["ts"] }
 surveo-identity.workspace = true
 surveo-net.workspace = true
 surveo-platform.workspace = true

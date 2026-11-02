@@ -1,8 +1,9 @@
 <script lang="ts">
   // « Sélectionner, puis agir » (SPEC.md, SEL-1 à SEL-3) : sans
   // sélection, l'action porte sur toute la salle, et la barre le dit. Les
-  // actions courantes sont visibles (pause, fichier, TP, sondage), les
-  // autres sous « Plus ».
+  // actions courantes sont visibles (pause, message, fichier, TP,
+  // sondage), les autres sous « Plus », dont la diffusion d'écran (DIFF-1,
+  // DIFF-3).
   import Icon from '$shared/Icon.svelte';
   import { ui, selection, call, targets, type PopKind } from './store.svelte';
   import PausePop from './PausePop.svelte';
@@ -13,6 +14,7 @@
   import TpPop from './TpPop.svelte';
   import FilePop from './FilePop.svelte';
   import PollPop from './PollPop.svelte';
+  import MessagePop from './MessagePop.svelte';
   import { outside } from './outside';
 
   const room = $derived(ui.view!.room!);
@@ -35,6 +37,22 @@
       ui.pop = null;
       call('set_pause', { members: t.members, message: null });
     } else toggle('pause');
+  }
+
+  const cast = $derived(session?.cast ?? null);
+
+  /** Diffuser son écran aux postes visés, ou arrêter (DIFF-1, DIFF-5). */
+  function castMine() {
+    ui.pop = null;
+    if (cast && cast.source === null) call('stop_cast');
+    else call('start_cast', { members: t.members, source: null });
+  }
+
+  /** Montrer l'écran du poste sélectionné à toute la séance (DIFF-3). */
+  function castStation() {
+    if (!one) return;
+    ui.pop = null;
+    call('start_cast', { members: [], source: one.member });
   }
 
   function identify() {
@@ -61,6 +79,7 @@
         title={allPaused ? 'Reprendre l’écran des postes' : 'Mettre l’écran des postes en pause'}>
         <Icon name={allPaused ? 'play' : 'pause'} />{allPaused ? 'Reprendre' : 'Pause'}
       </button>
+      <button class="bbtn" data-pop-toggle onclick={() => toggle('msg')} aria-expanded={pop === 'msg'} title="Envoyer un message"><Icon name="msg" />Message</button>
       <button class="bbtn" data-pop-toggle onclick={() => toggle('file')} aria-expanded={pop === 'file'} title="Distribuer des fichiers"><Icon name="file" />Fichier</button>
       <button class="bbtn" data-pop-toggle onclick={() => toggle('tp')} aria-expanded={pop === 'tp'} title="Lancer un TP"><Icon name="list" />TP</button>
       <button class="bbtn" data-pop-toggle onclick={() => toggle('poll')} aria-expanded={pop === 'poll'} title="Lancer un sondage"><Icon name="poll" />Sondage</button>
@@ -83,6 +102,8 @@
     <FilePop members={t.members} {scope} onclose={close} />
   {:else if pop === 'poll' && session}
     <PollPop members={t.members} {scope} onclose={close} />
+  {:else if pop === 'msg' && session}
+    <MessagePop members={t.members} {scope} onclose={close} />
   {:else if pop === 'more'}
     <div class="menu" role="menu" use:outside={close} onkeydown={(e) => e.key === 'Escape' && close()} tabindex="-1">
       {#if session}
@@ -90,6 +111,12 @@
         <button class="opt" role="menuitem" onclick={() => (ui.pop = 'apps')}><Icon name="appx" /><span>Applications interdites…<small>Fermées dès qu'elles s'ouvrent, jusqu'à la fin de la séance</small></span></button>
         <button class="opt" role="menuitem" onclick={() => (ui.pop = 'open-apps')} disabled={!one}>
           <Icon name="appx" /><span>Applications ouvertes…<small>{one ? `Voir et fermer les applications du poste ${one.number}` : 'Sélectionnez un seul poste de la séance'}</small></span>
+        </button>
+        <button class="opt" role="menuitem" onclick={castMine}>
+          <Icon name="cast" /><span>{cast && cast.source === null ? 'Arrêter la diffusion' : 'Diffuser mon écran'}<small>{cast && cast.source === null ? 'La fenêtre disparaît chez les élèves' : `Vers ${scope} ; une zone se trace ensuite sur l'aperçu`}</small></span>
+        </button>
+        <button class="opt" role="menuitem" onclick={castStation} disabled={!one}>
+          <Icon name="cast" /><span>Montrer l'écran d'un poste…<small>{one ? `L'écran du poste ${one.number}, à toute la séance ; l'élève en est informé` : 'Sélectionnez un seul poste de la séance'}</small></span>
         </button>
         <button class="opt" role="menuitem" onclick={() => (ui.pop = 'exam')}>
           <Icon name="exam" /><span>{session.exam ? 'Mode examen…' : 'Passer en mode examen…'}<small>Pour toute la salle : sites autorisés seulement, heure de fin</small></span>

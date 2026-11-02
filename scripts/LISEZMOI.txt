@@ -1,7 +1,7 @@
-Surveo {VERSION} — version d'essai « séance, maîtrise et pédagogie »
-====================================================================
+Surveo {VERSION} — version d'essai « séance, maîtrise, pédagogie et communication »
+====================================================================================
 
-Cette version contient les trois premières tranches de Surveo :
+Cette version contient les quatre premières tranches de Surveo :
   - la console de l'enseignant, avec son relais intégré (aucun serveur) ;
   - l'agent des postes élèves ;
   - le plan de la salle, les miniatures des écrans, l'ouverture, la
@@ -11,12 +11,15 @@ Cette version contient les trois premières tranches de Surveo :
     applications interdites et fermeture d'une application, mode
     examen ;
   - la pédagogie : modèles de TP, suivi des étapes, rendus des élèves,
-    distribution de fichiers, sondages.
+    distribution de fichiers, sondages ;
+  - la communication : messages, conversation avec chaque poste,
+    demande d'aide, diffusion d'écran.
 
-Elle remplace la version « séance et maîtrise de la classe » :
+Elle remplace la version « séance, maîtrise et pédagogie » :
 installez-la à la fois sur la console et sur tous les postes. Un agent
 de l'ancienne version est refusé par la nouvelle console (« version
-incompatible »). Les salles, les postes et les listes sont gardés.
+incompatible »). Les salles, les postes, les listes et la bibliothèque
+sont gardés.
 
 Elle fonctionne sur un réseau local, sans Internet. Les exécutables ne
 sont pas encore signés.
@@ -139,6 +142,31 @@ sont pas encore signés.
     résultats en direct dans le panneau de la console, à montrer aux
     élèves sans aucun nom.
 
+  Communication :
+  - « Message » : il s'affiche au premier plan chez l'élève, avec votre
+    nom, et peut renvoyer à un fichier distribué. Éteindre un poste,
+    envoyer un message, rallumer le poste : il le reçoit à son retour.
+    « Enregistrer comme prédéfini », ou « Préparer » > « Messages
+    prédéfinis ».
+  - Chez l'élève, le bouton « Aide » de l'indicateur demande de l'aide
+    d'un geste ; il y voit son rang. La console range les demandes dans
+    l'ordre (panneau, et main levée sur la tuile) ; « Traité » lève la
+    demande et l'élève voit qu'elle a été prise en compte.
+  - Conversation : l'élève écrit à l'enseignant depuis le panneau Surveo
+    (5 messages par 30 secondes au plus) ; l'enseignant répond depuis le
+    panneau de la console, ou le menu de la tuile (« Conversation »).
+    « Écrire à toute la séance » : une annonce dans chaque conversation.
+    Un élève ne peut écrire à aucun autre élève.
+  - « Plus » > « Diffuser mon écran » : une fenêtre s'ouvre chez les
+    élèves (qu'ils peuvent agrandir, réduire ou fermer ; « Voir la
+    diffusion » sur l'indicateur la rouvre). Tracer un rectangle sur
+    l'aperçu, dans le panneau, ne diffuse que cette partie de l'écran.
+    Sous Wayland, le système demande l'accord pour partager l'écran.
+  - Menu d'une tuile > « Montrer son écran à la classe » : l'élève de ce
+    poste voit tout le temps que son écran est montré.
+  - « Clôturer » : la diffusion s'arrête et les conversations sont
+    effacées.
+
 
 4. Limites connues de cette version
 -----------------------------------
@@ -163,5 +191,8 @@ sont pas encore signés.
     d'élèves. Pas d'aide de l'IA dans les TP.
   - Les rendus restent dans Documents/Surveo/Rendus de l'enseignant tant
     qu'il ne les supprime pas.
+  - La diffusion envoie jusqu'à 4 images par seconde, de 1600 pixels de
+    large, à chaque poste : un écran qui bouge beaucoup peut charger un
+    réseau à 100 Mbit/s. Un écran immobile ne coûte presque rien.
   - Linux : l'agent et la console ont besoin des bibliothèques
     webkit2gtk-4.1 et pipewire (présentes sur Fedora, Ubuntu…).

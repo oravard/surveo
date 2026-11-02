@@ -1,5 +1,7 @@
-//! Image brute de l'écran → miniature réduite → JPEG (IMPL.md, 1.1).
+//! Image brute de l'écran → zone retenue → image réduite → JPEG (IMPL.md,
+//! 1.1, 4.1).
 
+use crate::capture::CropHandle;
 use anyhow::Result;
 use fast_image_resize::images::Image;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
@@ -15,21 +17,34 @@ pub enum Order {
 pub struct Thumbnailer {
     width: u32,
     quality: u8,
+    crop: CropHandle,
     resizer: Resizer,
 }
 
 impl Thumbnailer {
-    pub fn new(width: u32, quality: u8) -> Self {
-        Self { width, quality, resizer: Resizer::new() }
+    pub fn new(opts: &crate::capture::CaptureOptions) -> Self {
+        Self { width: opts.width, quality: opts.quality, crop: opts.crop.clone(), resizer: Resizer::new() }
     }
 
-    /// `pixels` : image source contiguë (sans marge en fin de ligne).
+    /// `pixels` : image source contiguë (sans marge en fin de ligne). Seule
+    /// la zone demandée, s'il y en a une, est gardée.
     pub fn make(&mut self, w: u32, h: u32, pixels: &mut [u8], order: Order) -> Result<Vec<u8>> {
-        let tw = self.width.min(w);
-        let th = ((h as u64 * tw as u64) / w as u64).max(1) as u32;
+        let (cx, cy, cw, ch) = match *self.crop.lock().unwrap() {
+            Some(c) => {
+                let x = (c.x.clamp(0.0, 1.0) * w as f32) as f64;
+                let y = (c.y.clamp(0.0, 1.0) * h as f32) as f64;
+                let cw = ((c.w * w as f32) as f64).clamp(1.0, w as f64 - x);
+                let ch = ((c.h * h as f32) as f64).clamp(1.0, h as f64 - y);
+                (x, y, cw, ch)
+            }
+            None => (0.0, 0.0, w as f64, h as f64),
+        };
+        let tw = (self.width as f64).min(cw).max(1.0) as u32;
+        let th = ((ch * tw as f64) / cw).max(1.0) as u32;
         let src = Image::from_slice_u8(w, h, pixels, PixelType::U8x4)?;
         let mut dst = Image::new(tw, th, PixelType::U8x4);
-        self.resizer.resize(&src, &mut dst, &ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear)))?;
+        let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear)).crop(cx, cy, cw, ch);
+        self.resizer.resize(&src, &mut dst, &opts)?;
         let mut jpeg = Vec::with_capacity(16 * 1024);
         let color = match order {
             Order::Bgra => jpeg_encoder::ColorType::Bgra,
@@ -92,4 +107,29 @@ fn hsv(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
     };
     let m = v - c;
     (((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::{CaptureOptions, Crop};
+
+    #[test]
+    fn a_zone_keeps_its_proportions() {
+        let mut opts = CaptureOptions::thumbnails(Default::default());
+        opts.width = 100;
+        let (w, h) = (400u32, 200u32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let mut t = Thumbnailer::new(&opts);
+        let full = t.make(w, h, &mut px, Order::Bgra).unwrap();
+        *opts.crop.lock().unwrap() = Some(Crop { x: 0.5, y: 0.0, w: 0.5, h: 1.0 });
+        let half = t.make(w, h, &mut px, Order::Bgra).unwrap();
+        let size = |j: &[u8]| {
+            // Dimensions lues dans l'en-tête SOF0 du JPEG.
+            let i = j.windows(2).position(|x| x == [0xFF, 0xC0]).unwrap();
+            (u16::from_be_bytes([j[i + 7], j[i + 8]]), u16::from_be_bytes([j[i + 5], j[i + 6]]))
+        };
+        assert_eq!(size(&full), (100, 50));
+        assert_eq!(size(&half), (100, 100));
+    }
 }

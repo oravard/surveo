@@ -2,8 +2,11 @@
 //! (SPEC.md, AGENT-1), qui affiche l'indicateur de séance (REJ-4,
 //! AGENT-2) et les restrictions en cours (MAIT-1), le numéro
 //! d'identification (SALLE-4), l'écran en pause (ECRAN-1), les
-//! notifications à l'élève (AGENT-4), le panneau élève (AGENT-3) et le
-//! sondage au premier plan (SONDAGE-2).
+//! notifications à l'élève (AGENT-4), le panneau élève (AGENT-3), le
+//! sondage et le message au premier plan (SONDAGE-2, MSG-2), la
+//! diffusion reçue (DIFF-2) et la demande d'accord pour montrer l'écran
+//! d'un poste personnel (DIFF-4). L'image de la diffusion est servie par
+//! le protocole `cast`.
 //!
 //! Usage : surveo-agent [--sur-place] [--dossier DOSSIER]
 //!                      [--ecran-factice N] [--desinstaller]
@@ -23,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use surveo_agent::comm::CommView;
 use surveo_agent::core::{self, AgentSetup, SessionView, Student, Ui};
 use surveo_agent::peda::PanelView;
 use surveo_agent::restrict::RestrictionsView;
@@ -35,16 +39,22 @@ const IDENTIFY: &str = "identify";
 const NOTICE: &str = "notice";
 const PANEL: &str = "panel";
 const POLL: &str = "poll";
+const MESSAGE: &str = "message";
+const CAST: &str = "cast";
+const CONSENT: &str = "consent";
 /// Fenêtres de l'écran en pause, une par écran : `pause-0`, `pause-1`…
 const PAUSE: &str = "pause-";
 /// Taille de l'indicateur, déplié et réduit (AGENT-2) ; il gagne une
 /// ligne quand des restrictions s'appliquent (MAIT-1).
-const INDICATOR_SIZE: (f64, f64) = (560.0, 46.0);
+const INDICATOR_SIZE: (f64, f64) = (680.0, 46.0);
 const INDICATOR_TALL: f64 = 74.0;
-const INDICATOR_COMPACT: (f64, f64) = (150.0, 46.0);
+const INDICATOR_COMPACT: (f64, f64) = (200.0, 46.0);
 const NOTICE_SIZE: (f64, f64) = (480.0, 64.0);
 const PANEL_SIZE: (f64, f64) = (430.0, 640.0);
 const POLL_SIZE: (f64, f64) = (480.0, 380.0);
+const MESSAGE_SIZE: (f64, f64) = (500.0, 300.0);
+const CAST_SIZE: (f64, f64) = (960.0, 600.0);
+const CONSENT_SIZE: (f64, f64) = (480.0, 250.0);
 /// Durée d'affichage d'une notification.
 const NOTICE_SECONDS: u64 = 8;
 
@@ -73,6 +83,9 @@ struct AppState {
     notice_gen: AtomicU64,
     error: Mutex<Option<String>>,
     panel: Mutex<Option<PanelView>>,
+    comm: Mutex<Option<CommView>>,
+    /// Dernière image de la diffusion reçue (protocole `cast`).
+    cast_frame: Mutex<Option<Vec<u8>>>,
     student: Mutex<Option<Student>>,
     /// File du fil des fenêtres, pour les commandes de l'interface.
     jobs: Mutex<Option<std::sync::mpsc::Sender<Job>>>,
@@ -83,13 +96,15 @@ struct AppState {
 struct IndicatorState {
     session: Option<SessionView>,
     restrictions: RestrictionsView,
+    comm: Option<CommView>,
 }
 
 fn indicator_size(app: &tauri::AppHandle) -> (f64, f64) {
     let state = app.state::<AppState>();
+    let sharing = state.comm.lock().unwrap().as_ref().is_some_and(|c| c.sharing.as_ref().is_some_and(|s| !s.asking));
     if *state.compact.lock().unwrap() {
         INDICATOR_COMPACT
-    } else if state.restrictions.lock().unwrap().items.is_empty() {
+    } else if state.restrictions.lock().unwrap().items.is_empty() && !sharing {
         INDICATOR_SIZE
     } else {
         (INDICATOR_SIZE.0, INDICATOR_TALL)
@@ -207,6 +222,38 @@ fn sync_peda(app: &tauri::AppHandle) {
     }
 }
 
+/// Le message s'impose au premier plan tant que l'élève ne l'a pas
+/// refermé (MSG-2, AGENT-4) ; la diffusion s'ouvre dans une fenêtre
+/// ordinaire, que l'élève peut fermer (DIFF-2, DIFF-6) ; l'accord de
+/// l'élève d'un poste personnel est demandé au premier plan (DIFF-4).
+fn sync_comm(app: &tauri::AppHandle) {
+    let v = app.state::<AppState>().comm.lock().unwrap().clone();
+    let wanted = [
+        (MESSAGE, v.as_ref().is_some_and(|v| !v.messages.is_empty())),
+        (CAST, v.as_ref().and_then(|v| v.cast.as_ref()).is_some_and(|c| !c.hidden)),
+        (CONSENT, v.as_ref().and_then(|v| v.sharing.as_ref()).is_some_and(|s| s.asking)),
+    ];
+    for (label, want) in wanted {
+        match (want, app.get_webview_window(label)) {
+            (true, None) => {
+                let built = match label {
+                    MESSAGE => foreground_window(app, MESSAGE, "Surveo · message", MESSAGE_SIZE),
+                    CONSENT => foreground_window(app, CONSENT, "Surveo · partage de l'écran", CONSENT_SIZE),
+                    _ => cast_window(app),
+                };
+                if let Err(e) = built {
+                    log::warn!("fenêtre « {label} » impossible à afficher : {e}");
+                }
+            }
+            (false, Some(w)) => {
+                let _ = w.destroy();
+            }
+            _ => {}
+        }
+    }
+    sync_indicator(app);
+}
+
 /// Ouvre le panneau élève, ou le montre s'il est ouvert ; il ne prend le
 /// premier plan que si l'élève l'a demandé.
 fn open_panel(app: &tauri::AppHandle, focus: bool) {
@@ -311,6 +358,44 @@ impl Ui for TauriUi {
     fn show_panel(&self) {
         self.windows(|app| open_panel(app, false));
     }
+
+    fn comm(&self, v: &CommView) {
+        *self.app.state::<AppState>().comm.lock().unwrap() = Some(v.clone());
+        let _ = self.app.emit("comm", v);
+        self.windows(sync_comm);
+    }
+
+    fn cast_frame(&self, jpeg: &[u8]) {
+        *self.app.state::<AppState>().cast_frame.lock().unwrap() = Some(jpeg.to_vec());
+        let _ = self.app.emit("cast-frame", ());
+    }
+}
+
+/// Fenêtre au premier plan, au centre de l'écran, sans bordure : message
+/// (MSG-2), demande d'accord (DIFF-4).
+fn foreground_window(app: &tauri::AppHandle, label: &str, title: &str, size: (f64, f64)) -> tauri::Result<WebviewWindow> {
+    WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("index.html#{label}").into()))
+        .title(title)
+        .inner_size(size.0, size.1)
+        .min_inner_size(size.0, 200.0)
+        .center()
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(true)
+        .build()
+}
+
+/// Diffusion reçue : une fenêtre ordinaire, que l'élève agrandit, réduit
+/// ou ferme ; elle ne prend pas le premier plan (DIFF-2, DIFF-6).
+fn cast_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
+    WebviewWindowBuilder::new(app, CAST, WebviewUrl::App("index.html#cast".into()))
+        .title("Surveo · diffusion")
+        .inner_size(CAST_SIZE.0, CAST_SIZE.1)
+        .min_inner_size(320.0, 220.0)
+        .center()
+        .focused(false)
+        .build()
 }
 
 /// Panneau élève (AGENT-3) : une fenêtre ordinaire, sur la droite de
@@ -421,7 +506,11 @@ fn indicator_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
 
 #[tauri::command]
 fn indicator_state(state: tauri::State<'_, AppState>) -> IndicatorState {
-    IndicatorState { session: state.session.lock().unwrap().clone(), restrictions: state.restrictions.lock().unwrap().clone() }
+    IndicatorState {
+        session: state.session.lock().unwrap().clone(),
+        restrictions: state.restrictions.lock().unwrap().clone(),
+        comm: state.comm.lock().unwrap().clone(),
+    }
 }
 
 #[tauri::command]
@@ -524,6 +613,67 @@ fn dismiss_poll(state: tauri::State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+// --- Communication (SPEC.md, chap. 4) ------------------------------------
+
+#[tauri::command]
+fn comm_state(state: tauri::State<'_, AppState>) -> Option<CommView> {
+    state.student.lock().unwrap().as_ref().map(|s| s.comm())
+}
+
+/// « J'ai compris » : le message se referme (MSG-2).
+#[tauri::command]
+fn dismiss_message(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    student(&state)?.dismiss_message(&id);
+    Ok(())
+}
+
+/// L'élève écrit à l'enseignant ; le refus est expliqué (CHAT-5).
+#[tauri::command]
+fn say(state: tauri::State<'_, AppState>, text: String) -> Result<(), String> {
+    student(&state)?.say(&text)
+}
+
+#[tauri::command]
+fn read_chat(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    student(&state)?.read_chat();
+    Ok(())
+}
+
+/// Demander de l'aide d'un seul geste, ou annuler sa demande (AIDE-1,
+/// AIDE-3).
+#[tauri::command]
+fn set_help(state: tauri::State<'_, AppState>, on: bool) -> Result<(), String> {
+    let s = student(&state)?;
+    if on {
+        s.ask_help();
+    } else {
+        s.cancel_help();
+    }
+    Ok(())
+}
+
+/// Rouvrir la fenêtre de la diffusion depuis l'indicateur (DIFF-6).
+#[tauri::command]
+fn show_cast(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    student(&state)?.hide_cast(false);
+    if let Some(jobs) = state.jobs.lock().unwrap().as_ref() {
+        let _ = jobs.send(Box::new(|app: &tauri::AppHandle| {
+            if let Some(w) = app.get_webview_window(CAST) {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    Ok(())
+}
+
+/// Accord ou refus de l'élève d'un poste personnel (DIFF-4).
+#[tauri::command]
+fn consent(state: tauri::State<'_, AppState>, accept: bool) -> Result<(), String> {
+    student(&state)?.consent(accept);
+    Ok(())
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let dir = arg("--dossier").map(PathBuf::from).unwrap_or_else(|| surveo_platform::data_dir(Component::Agent));
@@ -582,6 +732,15 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        // Dernière image de la diffusion reçue, pour sa fenêtre (DIFF-2).
+        .register_uri_scheme_protocol("cast", |ctx, _req| {
+            let image = ctx.app_handle().state::<AppState>().cast_frame.lock().unwrap().clone();
+            let r = tauri::http::Response::builder().header("Cache-Control", "no-store");
+            match image {
+                Some(jpeg) => r.header("Content-Type", "image/jpeg").body(jpeg).unwrap(),
+                None => r.status(404).body(Vec::new()).unwrap(),
+            }
+        })
         .setup(move |app| {
             match prepared {
                 Ok(s) => {
@@ -636,7 +795,14 @@ fn main() {
             open_received,
             open_link,
             answer_poll,
-            dismiss_poll
+            dismiss_poll,
+            comm_state,
+            dismiss_message,
+            say,
+            read_chat,
+            set_help,
+            show_cast,
+            consent
         ])
         .build(tauri::generate_context!())
         .expect("échec du lancement de l'agent")
@@ -654,6 +820,12 @@ fn main() {
                 if label == INDICATOR || label.starts_with(PAUSE) =>
             {
                 api.prevent_close();
+            }
+            // Fermer la diffusion : l'indicateur propose de la rouvrir (DIFF-6).
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { .. }, .. } if label == CAST => {
+                if let Some(s) = app.state::<AppState>().student.lock().unwrap().as_ref() {
+                    s.hide_cast(true);
+                }
             }
             // Fermer le sondage, c'est le remettre à plus tard.
             tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { .. }, .. } if label == POLL => {

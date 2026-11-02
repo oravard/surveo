@@ -6,11 +6,13 @@
 //!
 //! Le relais est mince : il authentifie (CONF-3), route entre membres de
 //! son établissement (CONF-4) et ne garde rien de durable. Ses files sont
-//! bornées : pour les miniatures, seule la plus récente de chaque poste
-//! attend d'être remise à une console lente ; les morceaux de fichier
-//! passent par la file des messages de contrôle, dans l'ordre, et le
-//! destinataire, qui les tire un par un, redemande celui qui se perd
-//! (IMPL.md, 3.1).
+//! bornées : pour les miniatures et les images d'une diffusion, seule la
+//! plus récente de chaque source attend d'être remise à un destinataire
+//! lent ; les morceaux de fichier passent par la file des messages de
+//! contrôle, dans l'ordre, et le destinataire, qui les tire un par un,
+//! redemande celui qui se perd (IMPL.md, 3.1). Une image de diffusion
+//! arrive de la console une seule fois, avec la liste des postes visés
+//! (IMPL.md, 4.1).
 
 use anyhow::Result;
 use bytes::Bytes;
@@ -86,20 +88,21 @@ struct Peer {
 #[derive(Clone)]
 struct Outbox {
     control: mpsc::Sender<Frame>,
-    thumbs: Arc<ThumbSlot>,
+    latest: Arc<LatestSlot>,
     closed: CancellationToken,
 }
 
-/// Dernière miniature de chaque poste, en attente de remise à une console.
+/// Dernière trame de chaque nature et de chaque source (miniature d'un
+/// poste, image d'une diffusion), en attente de remise.
 #[derive(Default)]
-struct ThumbSlot {
-    latest: Mutex<HashMap<MemberId, Bytes>>,
+struct LatestSlot {
+    latest: Mutex<HashMap<(u8, MemberId), Bytes>>,
     ready: Notify,
 }
 
-impl ThumbSlot {
-    fn put(&self, member: &str, frame: Bytes) {
-        self.latest.lock().unwrap().insert(member.to_string(), frame);
+impl LatestSlot {
+    fn put(&self, kind: BinKind, source: &str, frame: Bytes) {
+        self.latest.lock().unwrap().insert((kind as u8, source.to_string()), frame);
         self.ready.notify_one();
     }
 
@@ -110,7 +113,7 @@ impl ThumbSlot {
 
 fn new_outbox() -> (Outbox, mpsc::Receiver<Frame>) {
     let (control, rx) = mpsc::channel(CONTROL_QUEUE);
-    (Outbox { control, thumbs: Arc::default(), closed: CancellationToken::new() }, rx)
+    (Outbox { control, latest: Arc::default(), closed: CancellationToken::new() }, rx)
 }
 
 impl Relay {
@@ -217,7 +220,8 @@ impl LocalSender {
     }
 
     /// Trame binaire vers un poste, codée par [`encode_console_frame`]
-    /// avec le poste destinataire.
+    /// avec le poste destinataire, ou vers plusieurs postes, codée par
+    /// [`encode_fanout_frame`] (images d'une diffusion).
     pub fn send_binary(&self, frame: &[u8]) {
         self.inner.from_console_binary(frame);
     }
@@ -353,7 +357,7 @@ impl Inner {
         let out = Bytes::from(encode_console_frame(kind, member, payload));
         for (console, c) in self.peers.lock().unwrap().consoles.iter() {
             match kind {
-                BinKind::Thumbnail => c.out.thumbs.put(member, out.clone()),
+                BinKind::Thumbnail | BinKind::Cast => c.out.latest.put(kind, member, out.clone()),
                 BinKind::Chunk => {
                     if c.out.control.try_send(Frame::Binary(out.clone())).is_err() {
                         log::warn!("console {console} saturée : morceau de fichier perdu");
@@ -363,9 +367,21 @@ impl Inner {
         }
     }
 
-    /// Morceau de fichier d'une console vers un poste ; une console
-    /// n'envoie pas de miniature.
+    /// Morceau de fichier d'une console vers un poste, ou image d'une
+    /// diffusion vers plusieurs postes ; une console n'envoie pas de
+    /// miniature.
     fn from_console_binary(&self, frame: &[u8]) {
+        if frame.first() == Some(&(BinKind::Cast as u8)) {
+            let Some((BinKind::Cast, members, payload)) = decode_fanout_frame(frame) else { return };
+            let out = Bytes::from(encode_agent_frame(BinKind::Cast, payload));
+            let peers = self.peers.lock().unwrap();
+            for m in members {
+                if let Some(a) = peers.agents.get(m) {
+                    a.peer.out.latest.put(BinKind::Cast, "", out.clone());
+                }
+            }
+            return;
+        }
         let Some((BinKind::Chunk, member, payload)) = decode_console_frame(frame) else { return };
         let peers = self.peers.lock().unwrap();
         let Some(a) = peers.agents.get(member) else { return };
@@ -407,7 +423,7 @@ impl Dest {
 }
 
 /// Remet à un client ce qui l'attend : messages de contrôle d'abord, puis
-/// les dernières miniatures, et un ping régulier pour une connexion
+/// les dernières miniatures et images de diffusion, et un ping régulier pour une connexion
 /// réseau. S'arrête quand le client part ou que la remise échoue.
 async fn pump(mut rx: mpsc::Receiver<Frame>, out: Outbox, mut dest: Dest) {
     let mut ticker = tokio::time::interval(PING_INTERVAL);
@@ -420,9 +436,9 @@ async fn pump(mut rx: mpsc::Receiver<Frame>, out: Outbox, mut dest: Dest) {
                 Some(f) => dest.deliver(f).await,
                 None => break,
             },
-            _ = out.thumbs.ready.notified() => {
+            _ = out.latest.ready.notified() => {
                 let mut ok = true;
-                for f in out.thumbs.take() {
+                for f in out.latest.take() {
                     ok = ok && dest.deliver(Frame::Binary(f)).await;
                 }
                 ok

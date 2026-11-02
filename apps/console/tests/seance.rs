@@ -2,11 +2,14 @@
 //! poste, moteur de la console attaché au relais, et un agent réel qui
 //! trouve le relais par la recherche locale, envoie des miniatures de
 //! démonstration, suit les restrictions, reçoit TP et fichiers, rend son
-//! travail et répond à un sondage.
+//! travail, répond à un sondage, reçoit un message, converse avec
+//! l'enseignant, demande de l'aide, reçoit une diffusion et voit son
+//! écran diffusé.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use surveo_agent::comm::{CommHelp, CommView};
 use surveo_agent::core::{self, AgentSetup, SessionView, Ui};
 use surveo_agent::peda::{PanelView, RenduState};
 use surveo_agent::restrict::RestrictionsView;
@@ -17,7 +20,7 @@ use surveo_console::{now_ms, DEFAULT_DURATION_MS};
 use surveo_identity::{new_member_id, random_id, Identity};
 use surveo_platform::proxy::MemoryProxy;
 use surveo_console::library::{Model, PollModel};
-use surveo_protocol::{decode_console_frame, BinKind, Overrun, ScreenState, Step, ToConsole, WebPolicy, WebState};
+use surveo_protocol::{decode_console_frame, BinKind, Overrun, ScreenState, ShareState, Step, ToConsole, WebPolicy, WebState};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use surveo_relay_core::{Frame, Relay, RelayConfig};
 
@@ -33,6 +36,8 @@ struct RecordingUi {
     pause: Mutex<Option<String>>,
     notices: Mutex<Vec<String>>,
     panel: Mutex<Option<PanelView>>,
+    comm: Mutex<Option<CommView>>,
+    cast_frames: AtomicUsize,
 }
 
 impl Ui for RecordingUi {
@@ -54,6 +59,13 @@ impl Ui for RecordingUi {
     }
     fn panel(&self, v: &PanelView) {
         *self.panel.lock().unwrap() = Some(v.clone());
+    }
+    fn comm(&self, v: &CommView) {
+        *self.comm.lock().unwrap() = Some(v.clone());
+    }
+    fn cast_frame(&self, jpeg: &[u8]) {
+        assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
+        self.cast_frames.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -82,8 +94,9 @@ async fn minimal_session_from_station_to_console() {
     engine.attach(Box::new(local.sender.clone()));
     let engine = Arc::new(Mutex::new(engine));
     let thumbs = Arc::new(AtomicUsize::new(0));
+    let shared = Arc::new(AtomicUsize::new(0));
     {
-        let (engine, thumbs) = (engine.clone(), thumbs.clone());
+        let (engine, thumbs, shared) = (engine.clone(), thumbs.clone(), shared.clone());
         let mut frames = local.frames;
         tokio::spawn(async move {
             while let Some(f) = frames.recv().await {
@@ -94,6 +107,12 @@ async fn minimal_session_from_station_to_console() {
                         (BinKind::Thumbnail, _, jpeg) => {
                             assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
                             thumbs.fetch_add(1, Ordering::Relaxed);
+                        }
+                        // Écran du poste diffusé, réémis par la console (DIFF-3).
+                        (BinKind::Cast, member, payload) => {
+                            if engine.lock().unwrap().station_cast_frame(member, payload).is_some() {
+                                shared.fetch_add(1, Ordering::Relaxed);
+                            }
                         }
                     },
                 }
@@ -253,6 +272,65 @@ async fn minimal_session_from_station_to_console() {
     engine.lock().unwrap().show_poll(true, now_ms()).unwrap();
     until("résultats montrés", || panel().poll.is_some_and(|p| p.results == Some(vec![0, 1]))).await;
 
+    // Message à toute la séance : au premier plan, avec le nom de
+    // l'enseignant, et gardé dans la conversation (MSG-1, MSG-2).
+    let comm = || ui.comm.lock().unwrap().clone().unwrap_or_else(|| student.comm());
+    engine.lock().unwrap().send_message(&[], "Rangez vos affaires.", None, now_ms()).unwrap();
+    until("message affiché", || comm().messages.len() == 1).await;
+    assert_eq!((comm().teacher.as_str(), comm().messages[0].text.as_str()), ("Mme Martin", "Rangez vos affaires."));
+    until("message remis", || view(&engine).session.unwrap().messages.is_empty()).await;
+    student.dismiss_message(&comm().messages[0].id);
+    assert!(comm().messages.is_empty() && comm().lines[0].message);
+
+    // Conversation (CHAT-1, CHAT-4) : la ligne de l'élève arrive à la
+    // console et lui est confirmée ; la réponse le prévient discrètement.
+    student.say("Je suis bloqué à l'étape 2").unwrap();
+    let chat = || view(&engine).session.unwrap().chats.into_iter().find(|c| c.member.as_deref() == Some(member.as_str()));
+    until("ligne reçue par l'enseignant", || chat().is_some_and(|c| c.unread == 1)).await;
+    until("ligne confirmée", || comm().lines.iter().any(|l| !l.teacher && l.sent)).await;
+    engine.lock().unwrap().write_chat(Some(&member), "J'arrive.", now_ms()).unwrap();
+    until("réponse reçue", || comm().unread == 1).await;
+    assert!(ui.notices.lock().unwrap().iter().any(|n| n.starts_with("Mme Martin vous a écrit")));
+
+    // Demande d'aide (AIDE-1 à AIDE-4) : son rang, puis prise en compte.
+    student.ask_help();
+    until("demande dans la file", || view(&engine).session.unwrap().help.len() == 1).await;
+    until("rang connu de l'élève", || comm().help == CommHelp::Waiting { rank: Some(1) }).await;
+    assert_eq!(tile().help, Some(1));
+    engine.lock().unwrap().help_done(&member).unwrap();
+    until("prise en compte", || matches!(comm().help, CommHelp::Taken { .. })).await;
+    until("plus de demande annoncée", || view(&engine).session.unwrap().help.is_empty() && tile().help.is_none()).await;
+
+    // Diffusion de l'écran de l'enseignant (DIFF-1, DIFF-2).
+    engine.lock().unwrap().start_cast(&[], None, now_ms()).unwrap();
+    until("diffusion annoncée", || comm().cast.is_some_and(|c| c.source == "Mme Martin")).await;
+    let jpeg = [0xFF, 0xD8, 0xFF, 0xD9];
+    for _ in 0..40 {
+        if ui.cast_frames.load(Ordering::Relaxed) > 0 {
+            break;
+        }
+        assert!(engine.lock().unwrap().teacher_cast_frame(&jpeg));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(ui.cast_frames.load(Ordering::Relaxed) > 0, "image de la diffusion reçue");
+    engine.lock().unwrap().stop_cast().unwrap();
+    until("diffusion arrêtée", || comm().cast.is_none()).await;
+
+    // Écran du poste montré à la classe (DIFF-3) : l'élève en est informé,
+    // ses images montent vers la console ; à l'arrêt, les miniatures
+    // reprennent.
+    engine.lock().unwrap().start_cast(&[], Some(&member), now_ms()).unwrap();
+    until("élève informé", || comm().sharing.is_some_and(|s| !s.asking)).await;
+    until("images du poste reçues", || shared.load(Ordering::Relaxed) >= 2).await;
+    assert_eq!(view(&engine).session.unwrap().cast.unwrap().share, ShareState::On);
+    assert!(tile().sharing);
+    engine.lock().unwrap().stop_cast().unwrap();
+    until("partage arrêté", || comm().sharing.is_none()).await;
+    let n = thumbs.load(Ordering::Relaxed);
+    until("miniatures reprises", || thumbs.load(Ordering::Relaxed) > n).await;
+    engine.lock().unwrap().start_cast(&[], None, now_ms()).unwrap();
+    until("diffusion annoncée", || comm().cast.is_some()).await;
+
     // Clôture (SEANCE-5) : retour à l'état d'origine, confirmé au
     // récapitulatif (RESTR-5) ; plus aucune miniature ni restriction.
     engine.lock().unwrap().close_session(now_ms(), false).unwrap();
@@ -264,6 +342,8 @@ async fn minimal_session_from_station_to_console() {
     assert!(!joint.exists() && !folder.join("cours (2).txt").exists());
     assert_eq!(std::fs::read(folder.join("cours.txt")).unwrap(), b"notes de l'eleve");
     assert!(student.view().ended.is_some() && !student.view().can_submit, "zone de dépôt fermée (RENDU-8)");
+    // Diffusion arrêtée, conversation plus accessible (critère 8 du chap. 4).
+    assert!(comm().cast.is_none() && comm().lines.is_empty() && !comm().in_session);
     assert_eq!(view(&engine).room.unwrap().stations[0].state, StationState::On);
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let n = thumbs.load(Ordering::Relaxed);

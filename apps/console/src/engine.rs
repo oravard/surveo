@@ -1,5 +1,6 @@
 //! Salles, séance, restrictions et retours poste par poste (SPEC.md,
-//! chap. 1, 2, 9.5) ; la pédagogie (chap. 3) est dans [`peda`].
+//! chap. 1, 2, 9.5) ; la pédagogie (chap. 3) est dans [`peda`], la
+//! communication (chap. 4) dans [`comm`].
 //!
 //! Le moteur est synchrone et ne connaît ni l'interface ni le réseau :
 //! il reçoit les messages du relais ([`Engine::handle`]), les gestes de
@@ -7,6 +8,7 @@
 //! commandes par un [`Link`]. Il est appelé toutes les secondes par
 //! [`Engine::tick`] pour les échéances.
 
+mod comm;
 mod peda;
 
 use crate::library::Library;
@@ -41,6 +43,10 @@ struct Online {
     session: Option<SessionId>,
     screen: ScreenState,
     web: WebState,
+    /// Demande d'aide annoncée par le poste (AIDE-1).
+    help: Option<String>,
+    /// Partage de son écran, s'il est diffusé (DIFF-3, DIFF-4).
+    share: ShareState,
 }
 
 /// Action envoyée à plusieurs postes, en attente de leurs réponses
@@ -55,6 +61,9 @@ struct Pending {
     offline: Vec<MemberId>,
     /// Les postes absents recevront l'action à leur retour (RETOUR-2).
     deferred: bool,
+    /// Ce qui se passe au retour d'un poste absent : « appliqué à son
+    /// retour », « remis à son retour ».
+    later: &'static str,
     /// Retour quand tous les postes ont répondu, à la place du décompte.
     done_text: Option<String>,
     /// L'action peut être annulée (RETOUR-3).
@@ -71,6 +80,7 @@ impl Pending {
             refused: vec![],
             offline: vec![],
             deferred: false,
+            later: "appliqué à son retour",
             done_text: None,
             undo: None,
             deadline_ms,
@@ -131,6 +141,16 @@ pub struct Engine {
     received: HashMap<MemberId, BTreeSet<String>>,
     /// Rendus en cours de réception, par identifiant.
     incoming: HashMap<String, peda::Incoming>,
+    /// Envois de messages en attente d'acquittement : commande → message
+    /// et poste (MSG-5).
+    deliveries: HashMap<u64, (String, MemberId)>,
+    /// Messages de l'élève pas encore lus, par poste (CHAT-4).
+    unread: HashMap<MemberId, u32>,
+    /// Heures des derniers messages de chaque élève (CHAT-5).
+    said: HashMap<MemberId, VecDeque<u64>>,
+    /// Dernier rang envoyé à chaque poste dans la file d'aide, sur sa
+    /// connexion actuelle (AIDE-2).
+    help_sent: HashMap<MemberId, (String, Option<u32>)>,
     link: Option<Box<dyn Link>>,
     next_id: u64,
     /// État du relais intégré, tenu par l'application.
@@ -212,6 +232,10 @@ impl Engine {
             progress: HashMap::new(),
             received: HashMap::new(),
             incoming: HashMap::new(),
+            deliveries: HashMap::new(),
+            unread: HashMap::new(),
+            said: HashMap::new(),
+            help_sent: HashMap::new(),
             link: None,
             next_id: 1,
             relay: RelayView::default(),
@@ -299,6 +323,7 @@ impl Engine {
             ToConsole::Offline { member } => {
                 self.online.remove(&member);
                 self.apps.remove(&member);
+                self.help_sent.remove(&member);
                 // Sans droits d'administration, un agent arrêté ne restreint
                 // plus rien : la console le signale (MODE-5).
                 let restricted = self.session.as_ref().is_some_and(|s| s.members.contains(&member) && Self::restrictions_for(&s.restrictions, &member, now) != Restrictions::default());
@@ -309,6 +334,8 @@ impl Engine {
             ToConsole::FromAgent { from, msg: AgentMsg::Ack { id, ok, detail } } => {
                 if !ok {
                     self.fetch_refused(&from, id, detail.as_deref());
+                } else {
+                    self.message_acked(&from, id);
                 }
                 for p in &mut self.pending {
                     if p.ids.get(&id) == Some(&from) {
@@ -320,9 +347,10 @@ impl Engine {
                     }
                 }
             }
-            ToConsole::FromAgent { from, msg: AgentMsg::Status { session, screen, web, tp, files } } => {
+            ToConsole::FromAgent { from, msg: AgentMsg::Status { session, screen, web, tp, files, help, share } } => {
                 self.agent_status(&from, session, screen, web, now);
                 self.agent_progress(&from, tp, files);
+                self.agent_comm(&from, help, share, now);
             }
             ToConsole::FromAgent { from, msg: AgentMsg::Apps { apps, .. } } => {
                 self.apps.insert(from, apps);
@@ -330,6 +358,7 @@ impl Engine {
             ToConsole::FromAgent { from, msg: AgentMsg::Fetch { file, offset, len } } => self.serve_fetch(&from, &file, offset, len),
             ToConsole::FromAgent { from, msg: AgentMsg::Submit { rendu } } => self.offer_rendu(&from, rendu, now),
             ToConsole::FromAgent { from, msg: AgentMsg::Answer { poll, choices } } => self.answer_poll(&from, &poll, choices, now),
+            ToConsole::FromAgent { from, msg: AgentMsg::Say { session, id, text } } => self.student_says(&from, &session, id, text, now),
             ToConsole::Refused { peer, reason } => {
                 self.refused.push_front(format!("{peer} : {reason}"));
                 self.refused.truncate(10);
@@ -366,7 +395,8 @@ impl Engine {
         if let Some(e) = self.alerts.iter_mut().find(|e| e.member == member && e.lost == Some(None)) {
             e.lost = Some(Some(now));
         }
-        self.online.insert(member.clone(), Online { presence: a, session: None, screen: ScreenState::Off, web: WebState::Off });
+        self.online.insert(member.clone(), Online { presence: a, session: None, screen: ScreenState::Off, web: WebState::Off, help: None, share: ShareState::Off });
+        self.help_sent.remove(&member);
         if in_room {
             let to = Target::Members(vec![member.clone()]);
             self.send_session(to.clone(), now);
@@ -380,6 +410,9 @@ impl Engine {
             for cmd in cmds.into_iter().flatten() {
                 self.send(to.clone(), cmd);
             }
+            // Puis sa conversation, la diffusion en cours et les messages
+            // qu'il n'a pas reçus (CHAT-1, DIFF-1, MSG-5).
+            self.comm_resync(&member, now);
         }
     }
 
@@ -526,12 +559,18 @@ impl Engine {
             tp: Default::default(),
             files: vec![],
             poll: None,
+            messages: vec![],
+            chat: vec![],
+            help: vec![],
+            help_taken: BTreeSet::new(),
+            cast: None,
         });
         self.closure = None;
         self.alerts.clear();
         self.undo = None;
         self.progress.clear();
         self.received.clear();
+        self.comm_clear();
         self.save_session();
         self.archive_session(now);
         self.send_session(Target::Room(room), now);
@@ -595,8 +634,10 @@ impl Engine {
             self.notice("La séance s'est terminée d'elle-même", Some("L'heure de fin prévue et sa marge sont passées.".into()), false);
         }
         // Les fichiers distribués ne servent plus ; les rendus en route
-        // continuent d'arriver (RENDU-3).
+        // continuent d'arriver (RENDU-3). Conversations, demandes d'aide et
+        // diffusion disparaissent avec la séance (CHAT-6, DIFF-5).
         self.sweep_blobs();
+        self.comm_clear();
         Ok(())
     }
 
@@ -948,7 +989,7 @@ impl Engine {
             let mut names: Vec<String> = unreachable.iter().map(|m| self.station_name(m)).collect();
             names.sort();
             if p.deferred {
-                text += &format!(" · {} en attente ({}), appliqué à son retour", unreachable.len(), names.join(", "));
+                text += &format!(" · {} en attente ({}), {}", unreachable.len(), names.join(", "), p.later);
             } else {
                 text += &format!(" · {} ({})", plural(unreachable.len(), "injoignable"), names.join(", "));
             }
@@ -1035,6 +1076,9 @@ impl Engine {
                         files_total: self.station_files(&s.member).0,
                         files_received: self.station_files(&s.member).1,
                         answered: self.station_answered(&s.member),
+                        help: self.station_help(&s.member),
+                        unread: self.unread.get(&s.member).copied().unwrap_or(0),
+                        sharing: self.session.as_ref().and_then(|x| x.cast.as_ref()).is_some_and(|c| c.source.as_deref() == Some(s.member.as_str())),
                     }
                 })
                 .collect(),
@@ -1056,6 +1100,10 @@ impl Engine {
             tps: self.tps_view(),
             files: self.distributions_view(),
             poll: self.poll_view(),
+            help: self.help_view(),
+            chats: self.chats_view(),
+            messages: self.messages_view(),
+            cast: self.cast_view(),
         });
         let closure = self.closure.as_ref().map(|c| {
             let names = |st: Restore| -> Vec<String> {
@@ -1118,7 +1166,7 @@ mod tests {
 
     /// Ce que le moteur envoie : commandes, et trames binaires à part.
     #[derive(Clone, Default)]
-    pub(super) struct Recorder(Arc<Mutex<Vec<FromConsole>>>, pub(super) Arc<Mutex<Vec<Vec<u8>>>>);
+    pub(super) struct Recorder(pub(super) Arc<Mutex<Vec<FromConsole>>>, pub(super) Arc<Mutex<Vec<Vec<u8>>>>);
 
     impl Link for Recorder {
         fn send(&self, m: &FromConsole) {
@@ -1159,7 +1207,7 @@ mod tests {
     }
 
     pub(super) fn status(e: &mut Engine, member: &str, session: Option<&str>) {
-        let msg = AgentMsg::Status { session: session.map(Into::into), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![] };
+        let msg = AgentMsg::Status { session: session.map(Into::into), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off };
         e.handle(ToConsole::FromAgent { from: member.into(), msg }, T0);
     }
 
@@ -1412,7 +1460,7 @@ mod tests {
         let sid = in_session(&mut e, &["a", "b"]);
         e.set_web(&[], Some(WebPolicy::All), T0).unwrap();
         e.take_notices();
-        let msg = AgentMsg::Status { session: Some(sid), screen: ScreenState::Off, web: WebState::Escaped, tp: None, files: vec![] };
+        let msg = AgentMsg::Status { session: Some(sid), screen: ScreenState::Off, web: WebState::Escaped, tp: None, files: vec![], help: None, share: ShareState::Off };
         e.handle(ToConsole::FromAgent { from: "a".into(), msg }, T0);
         assert_eq!(e.take_notices()[0].text, "Poste 01 : sorti du filtrage web");
         e.handle(ToConsole::Offline { member: "b".into() }, T0);

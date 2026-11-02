@@ -14,7 +14,7 @@ pub fn run(opts: &CaptureOptions, stop: &AtomicBool, sink: &Sink) -> Result<()> 
         .find(|m| m.is_primary().unwrap_or(false))
         .or_else(|| monitors.first())
         .ok_or_else(|| anyhow!("aucun écran trouvé"))?;
-    let mut thumbs = Thumbnailer::new(opts.width, opts.quality);
+    let mut thumbs = Thumbnailer::new(opts);
     while !stop.load(Ordering::Relaxed) {
         let t0 = Instant::now();
         let img = monitor.capture_image()?;
