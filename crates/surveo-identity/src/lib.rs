@@ -11,12 +11,21 @@
 //!   ([`Package`], INST-3), dont le certificat est signé par
 //!   l'établissement et limité à une salle. Le poste rejoint ainsi son
 //!   établissement et sa salle sans saisie et sans réseau.
+//! - Le certificat d'une console porte ses **rôles** (ROLE-1) : le relais
+//!   les joint à chaque commande, et le poste n'exécute que ce qu'ils
+//!   permettent (CONF-3).
+//! - Les **versions** de Surveo sont signées par la clé du projet
+//!   ([`release`], MAJ-2).
+
+pub mod release;
+
+pub use ed25519_dalek::VerifyingKey;
 
 use anyhow::{anyhow, bail, Context, Result};
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use surveo_protocol::{MemberId, PosteKind, RoomId};
+use surveo_protocol::{MemberId, PosteKind, Right, RoomId};
 
 /// Version du format des certificats et des paquets.
 const FORMAT: u8 = 1;
@@ -33,13 +42,17 @@ pub enum Role {
 }
 
 /// Partie signée d'un certificat.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize)]
 struct CertBody<'a> {
     v: u8,
     etab: &'a str,
     member: &'a str,
     role: Role,
     room: Option<&'a str>,
+    /// Absent des certificats sans rôle, qui gardent ainsi leur signature
+    /// d'avant la tranche 5.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    rights: &'a [Right],
     pubkey: &'a str,
 }
 
@@ -51,6 +64,9 @@ pub struct Cert {
     pub role: Role,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<RoomId>,
+    /// Rôles d'une console (ROLE-1) ; aucun pour les autres membres.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rights: Vec<Right>,
     pub pubkey: String,
     pub sig: String,
 }
@@ -63,6 +79,7 @@ impl Cert {
             member: &self.member,
             role: self.role,
             room: self.room.as_deref(),
+            rights: &self.rights,
             pubkey: &self.pubkey,
         };
         let mut m = b"surveo-cert-v1\0".to_vec();
@@ -74,14 +91,15 @@ impl Cert {
         issuer.verify(&self.signed_bytes(), &sig_from_hex(&self.sig)?).map_err(|_| anyhow!("signature du certificat invalide"))
     }
 
-    fn issue(signer: &SigningKey, etab: &str, member: &str, role: Role, room: Option<&str>, key: &SigningKey) -> Self {
+    fn issue(signer: &SigningKey, etab: &str, member: &str, role: Role, room: Option<&str>, key: &VerifyingKey) -> Self {
         let mut cert = Cert {
             v: FORMAT,
             etab: etab.into(),
             member: member.into(),
             role,
             room: room.map(Into::into),
-            pubkey: hex::encode(key.verifying_key().to_bytes()),
+            rights: vec![],
+            pubkey: hex::encode(key.to_bytes()),
             sig: String::new(),
         };
         cert.sig = hex::encode(signer.sign(&cert.signed_bytes()).to_bytes());
@@ -104,6 +122,8 @@ pub struct Verified {
     pub member: MemberId,
     pub role: Role,
     pub room: Option<RoomId>,
+    /// Rôles d'une console (ROLE-1).
+    pub rights: Vec<Right>,
     pub key: VerifyingKey,
 }
 
@@ -118,6 +138,9 @@ impl Credential {
         }
         if cert.etab != trust.public.id {
             bail!("membre d'un autre établissement ({})", cert.etab);
+        }
+        if cert.role != Role::Console && !cert.rights.is_empty() {
+            bail!("seule une console détient des rôles");
         }
         match &self.via {
             None => {
@@ -143,7 +166,13 @@ impl Credential {
                     .map_err(|_| anyhow!("certificat du poste non signé par son paquet"))?;
             }
         }
-        Ok(Verified { member: cert.member.clone(), role: cert.role, room: cert.room.clone(), key: vk_from_hex(&cert.pubkey)? })
+        Ok(Verified {
+            member: cert.member.clone(),
+            role: cert.role,
+            room: cert.room.clone(),
+            rights: cert.rights.clone(),
+            key: vk_from_hex(&cert.pubkey)?,
+        })
     }
 }
 
@@ -196,6 +225,11 @@ impl Identity {
         self.credential.cert.role
     }
 
+    /// Rôles d'une console (ROLE-1).
+    pub fn rights(&self) -> &[Right] {
+        &self.credential.cert.rights
+    }
+
     pub fn sign(&self, msg: &[u8]) -> String {
         hex::encode(self.key.sign(msg).to_bytes())
     }
@@ -220,7 +254,7 @@ impl Identity {
         }
         let key = SigningKey::generate(&mut rand::rngs::OsRng);
         let room = installer.credential.cert.room.as_deref();
-        let cert = Cert::issue(&installer.key, &package.etab.id, member, Role::Agent, room, &key);
+        let cert = Cert::issue(&installer.key, &package.etab.id, member, Role::Agent, room, &key.verifying_key());
         Ok(Self { credential: Credential { cert, via: Some(installer.credential.cert.clone()) }, key })
     }
 }
@@ -264,18 +298,42 @@ impl Establishment {
         Ok(Self { public: f.public.clone(), key })
     }
 
-    /// Certificat d'un relais ou d'une console.
+    /// Certificat d'un relais.
     pub fn issue(&self, member: &str, role: Role) -> Identity {
         let key = SigningKey::generate(&mut rand::rngs::OsRng);
-        let cert = Cert::issue(&self.key, &self.public.id, member, role, None, &key);
+        let cert = Cert::issue(&self.key, &self.public.id, member, role, None, &key.verifying_key());
         Identity { credential: Credential { cert, via: None }, key }
+    }
+
+    /// Certificat d'une console, avec ses rôles (ROLE-1).
+    pub fn issue_console(&self, member: &str, rights: &[Right]) -> Identity {
+        let key = SigningKey::generate(&mut rand::rngs::OsRng);
+        Identity { credential: Credential { cert: self.console_cert(member, rights, &key.verifying_key()), via: None }, key }
+    }
+
+    /// Nouveau certificat pour une console déjà membre, avec ces rôles :
+    /// même membre, même clé (une console d'avant la tranche 5 n'avait pas
+    /// de rôles).
+    pub fn recertify_console(&self, id: &Identity, rights: &[Right]) -> Identity {
+        let cert = self.console_cert(id.member(), rights, &id.key.verifying_key());
+        Identity { credential: Credential { cert, via: None }, key: id.key.clone() }
+    }
+
+    fn console_cert(&self, member: &str, rights: &[Right], key: &VerifyingKey) -> Cert {
+        let mut rights = rights.to_vec();
+        rights.sort();
+        rights.dedup();
+        let mut cert = Cert::issue(&self.key, &self.public.id, member, Role::Console, None, key);
+        cert.rights = rights;
+        cert.sig = hex::encode(self.key.sign(&cert.signed_bytes()).to_bytes());
+        cert
     }
 
     /// Paquet de rattachement d'une salle (INST-3).
     pub fn package(&self, room: &RoomId, room_name: &str, kind: PosteKind, relays: Vec<String>) -> Package {
         let key = SigningKey::generate(&mut rand::rngs::OsRng);
         let member = new_member_id("paquet");
-        let cert = Cert::issue(&self.key, &self.public.id, &member, Role::Installer, Some(room), &key);
+        let cert = Cert::issue(&self.key, &self.public.id, &member, Role::Installer, Some(room), &key.verifying_key());
         let installer = Identity { credential: Credential { cert, via: None }, key };
         Package {
             v: FORMAT,
@@ -318,6 +376,11 @@ pub fn random_id() -> String {
 /// Nonce d'authentification.
 pub fn new_nonce() -> String {
     hex::encode(rand::random::<[u8; 16]>())
+}
+
+/// Clé publique Ed25519 écrite en hexadécimal.
+pub fn verifying_key(hex_key: &str) -> Result<VerifyingKey> {
+    vk_from_hex(hex_key)
 }
 
 pub fn verify_hex(key: &VerifyingKey, msg: &[u8], sig: &str) -> Result<()> {
@@ -436,8 +499,46 @@ mod tests {
         let installer = Identity::from_file(&package.installer).unwrap();
         assert!(installer.credential.verify(&trust).is_err());
         let console_key = SigningKey::generate(&mut rand::rngs::OsRng);
-        let cert = Cert::issue(&installer.key, &etab.public.id, "console-y", Role::Console, Some("b204"), &console_key);
+        let cert = Cert::issue(&installer.key, &etab.public.id, "console-y", Role::Console, Some("b204"), &console_key.verifying_key());
         let fake = Credential { cert, via: Some(installer.credential.cert.clone()) };
         assert!(fake.verify(&trust).unwrap_err().to_string().contains("ne peut certifier qu'un poste"));
+    }
+
+    #[test]
+    fn console_rights_are_signed() {
+        let etab = Establishment::create("A");
+        let trust = etab.trust();
+        let console = etab.issue_console("console-1", &[Right::Technician, Right::Teacher, Right::Teacher]);
+        let v = console.credential.verify(&trust).unwrap();
+        assert_eq!(v.rights, vec![Right::Teacher, Right::Technician]);
+
+        // S'attribuer un rôle invalide la signature.
+        let mut forged = console.credential.clone();
+        forged.cert.rights.push(Right::Establishment);
+        assert!(forged.verify(&trust).is_err());
+
+        // Un poste ne détient aucun rôle.
+        let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
+        let mut agent = Identity::enroll_agent(&package, "poste-1").unwrap().credential;
+        agent.cert.rights = vec![Right::Teacher];
+        assert!(agent.verify(&trust).unwrap_err().to_string().contains("seule une console"));
+    }
+
+    #[test]
+    fn an_older_console_keeps_its_signature_and_gains_rights() {
+        let etab = Establishment::create("A");
+        let trust = etab.trust();
+        // Certificat d'avant les rôles : sa forme enregistrée n'a pas de
+        // champ `rights`, et sa signature reste valable.
+        let old = etab.issue("console-1", Role::Console);
+        let text = serde_json::to_string(&old.to_file()).unwrap();
+        assert!(!text.contains("rights"));
+        let reloaded = Identity::from_file(&serde_json::from_str(&text).unwrap()).unwrap();
+        assert!(reloaded.credential.verify(&trust).unwrap().rights.is_empty());
+
+        let renewed = etab.recertify_console(&reloaded, &Right::ALL);
+        assert_eq!(renewed.member(), "console-1");
+        assert_eq!(renewed.credential.cert.pubkey, old.credential.cert.pubkey);
+        assert_eq!(renewed.credential.verify(&trust).unwrap().rights, Right::ALL.to_vec());
     }
 }

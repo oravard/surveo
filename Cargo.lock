@@ -4248,7 +4248,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "surveo-agent"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4270,7 +4270,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-console"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4294,7 +4294,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-identity"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "ed25519-dalek",
@@ -4302,12 +4302,13 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "serde_json",
+ "sha2",
  "surveo-protocol",
 ]
 
 [[package]]
 name = "surveo-net"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -4326,7 +4327,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-platform"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -4347,7 +4348,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4356,7 +4357,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-relay-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "bytes",

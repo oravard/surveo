@@ -14,7 +14,7 @@ par les identifiants de règles.
 | 1. Maquette | `maquette/console-surveo.html`, validée (SPEC.md, 9.10) | Fait |
 | 2. Prototypes techniques | Lever les risques techniques un par un (ci-dessous) | Fait |
 | 3. Architecture | Composants, protocole, organisation du code, à partir des résultats de la phase 2 | Validée ([Architecture](#architecture)) ; questions ouvertes reportées au développement |
-| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 4 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance)) |
+| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 5 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance), [7.5](#75-mises-à-jour)) |
 
 ### Phase 2 — prototypes techniques
 
@@ -109,7 +109,10 @@ les interfaces en TypeScript (VISION.md §8).
 - **Authentification** : échange mutuel par certificats de membre signés
   par la clé d'établissement Ed25519, lié à une valeur exportée de la
   session TLS (6.1). Un membre d'un autre établissement est refusé et
-  journalisé (CONF-3).
+  journalisé (CONF-3). Un poste d'une version plus ancienne du protocole
+  est accepté pour sa seule mise à jour (MAJ-6) : l'authentification et
+  les messages de la mise à jour gardent leur forme d'une version à
+  l'autre (7.5).
 - **Deux types de trames** :
   - **messages de contrôle** typés, sérialisés par `serde` (JSON au
     prototype ; choix du format compact à trancher, voir questions
@@ -232,10 +235,12 @@ sur une seule machine, sans latence ni pertes de réseau réelles (7.1).
   configuration ; un poste n'obéit plus à une console révoquée (CONF-3).
 - **Rôles** (enseignant, technicien, établissement) portés par le
   certificat de membre ; la console n'expose que ses rôles (ROLE-3), le
-  poste ne vérifie l'autorisation qu'à l'action (CONF-3).
+  poste ne vérifie l'autorisation qu'à l'action (CONF-3) : le relais joint
+  à chaque commande les rôles de la console émettrice (6.2).
 - **Configuration et mises à jour signées** (RECONF-1, MAJ-2) : un relais,
   même compromis, ne peut pas pousser de code ni de configuration non
-  signés.
+  signés. Les mises à jour sont signées par la **clé du projet**, que
+  seul le projet détient, et non par la clé d'établissement (7.5).
 
 ### Capacités par plateforme
 
@@ -278,7 +283,7 @@ communes :
 | Crate | Dossier | Rôle |
 |---|---|---|
 | `surveo-protocol` | `crates/` | Messages de contrôle et trames binaires, version du protocole. Partagée par tous. |
-| `surveo-identity` | `crates/` | Clé d'établissement, certificats de membre, paquet de rattachement (6.1). |
+| `surveo-identity` | `crates/` | Clé d'établissement, certificats de membre et rôles, paquet de rattachement (6.1, 6.2) ; versions signées par la clé du projet, et l'outil `surveo-signer` qui les signe (7.5). |
 | `surveo-net` | `crates/` | WebSocket sur TLS, authentification mutuelle liée à la session TLS, recherche du relais sur le réseau local. |
 | `surveo-relay-core` | `crates/` | Moteur du relais, autonome ou embarqué dans la console (7.4). |
 | `surveo-platform` | `crates/` | Capacités par OS : capture d'écran, démarrage de session, proxy de l'utilisateur, applications de la session, fichiers de l'utilisateur (Documents, ouverture), dossiers. |
@@ -286,7 +291,7 @@ communes :
 | `surveo-console` | `apps/console/` | Console : un cœur sans interface (`lib`), l'application Tauri qui embarque le relais (`main`). |
 
 Le binaire relais autonome (relais d'établissement ou hébergé) viendra
-avec l'étape 8 ; le moteur est déjà le même.
+avec l'étape 9 ; le moteur est déjà le même.
 
 - **Interfaces** : Svelte 5 et TypeScript, construites par Vite, dans
   `ui/` : un seul projet npm, deux interfaces (`ui/console`,
@@ -301,8 +306,9 @@ avec l'étape 8 ; le moteur est déjà le même.
 - **Construction** : `scripts/build.sh` construit les interfaces, puis
   l'agent et la console pour Linux et pour Windows (compilés depuis
   Fedora, cible `x86_64-pc-windows-gnu`), et assemble dans `dist/` une
-  archive par système, avec la notice d'essai (`scripts/LISEZMOI.txt`)
-  et les empreintes SHA-256.
+  archive par système, avec la notice d'essai (`scripts/LISEZMOI.txt`),
+  les agents des deux systèmes signés par la clé du projet
+  (`mises-a-jour/`, 7.5) et les empreintes SHA-256.
 
 ### Ordre de réalisation (phase 4)
 
@@ -314,9 +320,10 @@ relais embarqué dans la console (RELAIS-1). C'est ainsi qu'on valide
 chaque étape dans de vrais environnements (les salles en réseau local de
 l'utilisateur, où il est administrateur). Chaque incrément est vertical
 (du poste à la console) et s'achève par un build des trois composants.
-Les premiers builds peuvent être non signés — testables parce que
-l'utilisateur est administrateur de ses postes ; la signature est
-formalisée à l'étape 8 (INST-7).
+Les premiers builds peuvent être non signés en Authenticode — testables
+parce que l'utilisateur est administrateur de ses postes ; la signature
+Authenticode est formalisée à l'étape 9 (INST-7). À partir de l'étape 5,
+les agents se mettent à jour par la console (7.5).
 
 1. **Séance minimale (et socle)** — fait ([1.2](#12-séance-minimale)) :
    mettre en place le workspace et les
@@ -333,13 +340,20 @@ formalisée à l'étape 8 (INST-7).
    TP, lancement et suivi, rendus, distribution, sondages (chap. 3).
 4. **Communication** — fait ([4.1](#41-communication-en-séance)) :
    messages, conversation, demande d'aide, diffusion d'écran (chap. 4).
-5. **Rôles et confiance** : appairage, rôles, révocation, journal
-   d'audit ; configuration poussée signée ; mises à jour signées
-   (chap. 6, 7).
-6. **IA** : classifieurs locaux, IA générative via le relais (chap. 5).
-7. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
+5. **Mises à jour et confiance** — fait ([7.5](#75-mises-à-jour),
+   [6.2](#62-les-trois-rôles), [6.3](#63-journal-daudit)) : mises à jour
+   signées par la clé du projet, livrées avec la console et proposées
+   hors séance ; poste plus ancien accepté pour sa mise à jour ; rôles
+   dans les certificats, vérifiés par le poste ; journal d'audit et
+   espace Administrer (chap. 6, 7).
+6. **Plusieurs consoles** : appairage par code, retrait d'une console,
+   console jointe au relais d'une autre, configuration signée poussée
+   (plans, listes communes, relais), responsable de séance, mise à jour
+   des consoles (chap. 6, 7).
+7. **IA** : classifieurs locaux, IA générative via le relais (chap. 5).
+8. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
    (chap. 8).
-8. **Durcissement et diffusion** : signature du code et soumission aux
+9. **Durcissement et diffusion** : signature du code et soumission aux
    éditeurs d'antivirus (INST-7, 7.3), paquets d'installation, relais
    d'établissement et hébergé, deux modes de déploiement.
 
@@ -384,6 +398,18 @@ s'éclaircira en avançant).
   la conversation, zone tracée sur l'aperçu, qualité de la diffusion et
   fenêtre fermable chez l'élève confirmées par l'utilisateur (SPEC.md,
   4.8).
+- 2 novembre 2026, au début de l'étape 5 : l'étape « Rôles et
+  confiance » est coupée en deux tranches (choix de l'utilisateur) :
+  d'abord les mises à jour, les rôles et le journal d'audit, utiles tout
+  de suite à une salle à une seule console ; ensuite les consoles
+  multiples, qui demandent une console jointe au relais d'une autre et
+  une configuration partagée. Les étapes suivantes sont renumérotées.
+- 2 novembre 2026, à la tranche 5 : les mises à jour sont signées par
+  une clé du projet, distincte des clés d'établissement, créée une fois
+  et gardée hors du dépôt (`~/.config/surveo/cle-projet.json`) ; la
+  console livre l'agent de sa version pour chaque système ; ce qu'échange
+  un poste plus ancien pour sa mise à jour garde sa forme d'une version à
+  l'autre (7.5).
 
 ### Questions ouvertes
 
@@ -1575,9 +1601,68 @@ accord, mêmes rappels).
   protocole entraînent un refus explicite, journalisé par le relais et
   signalé à la console (« Connexions refusées », CONF-3).
 
-Pas encore réalisé : le retrait d'une console (PAIR-5), le code
-d'appairage (PAIR-1), la révocation d'un paquet de rattachement, la
-sauvegarde de la clé d'établissement.
+Pas encore réalisé (tranche 6) : le code d'appairage (PAIR-1), le
+retrait d'une console (PAIR-5), la révocation d'un paquet de
+rattachement ; ni la sauvegarde de la clé d'établissement.
+
+### 6.2 Les trois rôles
+
+Cinquième tranche de la phase 4, avec le journal d'audit (6.3) et les
+mises à jour (7.5).
+
+**Règles couvertes** : ROLE-1, ROLE-2 (une console cumule les rôles),
+ROLE-3 pour ce qui existe (espace Administrer), CONF-1 (la console qui
+crée l'établissement détient les trois rôles), CONF-3 (le poste vérifie
+le rôle à chaque commande), ESPACE-3. Hors de la tranche : appairage,
+retrait et plusieurs consoles (PAIR, MULTI, tranche 6), outils
+techniques bruts (ROLE-4).
+
+- **Certificat** (`crates/surveo-identity`) : le certificat d'une console
+  porte ses rôles (`rights` : `teacher`, `technician`,
+  `establishment`), dans la partie signée. Un certificat sans rôle
+  garde sa forme et sa signature d'avant : le champ est omis quand il
+  est vide. Seule une console peut détenir des rôles ; s'en ajouter un
+  invalide la signature.
+- **Console** (`apps/console/src/engine.rs`) : à la création de
+  l'établissement, la console reçoit un certificat aux trois rôles. Une
+  console d'une version précédente, sans rôles, en reçoit un nouveau à
+  son démarrage, même membre et même clé, signé par la clé
+  d'établissement qu'elle détient. Une action réservée à un rôle le
+  vérifie (« Cette console n'a pas le rôle technicien. »).
+- **Relais** (`crates/surveo-relay-core`) : il garde les rôles de chaque
+  console, lus dans son certificat (une console embarquée les donne en
+  s'attachant, `attach_console`), et les joint à chaque commande remise
+  à un poste (`ToAgent::Command { from, rights, … }`).
+- **Agent** (`apps/agent/src/core.rs`) : chaque commande demande un rôle
+  (`Command::right` : la mise à jour demande le rôle technicien, tout le
+  reste le rôle enseignant) ; sans lui, le poste répond
+  « la console n'a pas le rôle enseignant » et n'exécute rien.
+- **Interface** : l'espace Administrer n'apparaît qu'avec le rôle
+  technicien ou établissement ; il montre les rôles de la console, et
+  ses cartes suivent les rôles (mises à jour et postes : technicien ;
+  journal d'audit : établissement).
+
+### 6.3 Journal d'audit
+
+**Règles couvertes** : AUDIT-1 et AUDIT-2 pour ce qui existe, AUDIT-3,
+AUDITC-2, AUDITC-3 (export), MAIT-4, ROLE-5, MAJ-8. Hors de la
+tranche : conservation et purge (AUDITC-1, chap. 8), appairages et
+retraits (tranche 6), actions techniques.
+
+Le journal reste `journal.jsonl` dans le dossier de la console, une
+entrée par ligne : quand, qui (le nom de l'enseignant), quoi, sur quoi
+(un poste, la salle, l'établissement), et la salle et la séance en
+cours s'il y en a une ; jamais le contenu des échanges. Les entrées des
+versions précédentes (restrictions seulement) se relisent telles
+quelles. Y entrent : la création de l'établissement, l'ouverture et la
+clôture de chaque séance (ou sa fin d'elle-même), chaque restriction
+(MAIT-4), l'enregistrement d'un paquet d'installation, et les mises à
+jour (réglage, décision, proposition, refus, échec, version installée).
+
+La console garde en mémoire les 300 dernières entrées, que l'espace
+Administrer montre, la plus récente d'abord, au rôle établissement.
+« Exporter… » écrit tout le journal en CSV (séparateur `;`, date et heure
+locales), pour un tableur.
 
 ## 7. Déploiement et relais
 
@@ -1896,6 +1981,153 @@ Windows, l'effacement est différé de quelques secondes quand l'exécutable
 installé se désinstalle lui-même. Options d'essai : `--sur-place` (sans
 installation), `--dossier` (plusieurs agents sur un même poste),
 `--ecran-factice N` (miniatures de démonstration).
+
+### 7.5 Mises à jour
+
+Cinquième tranche de la phase 4, avec les rôles (6.2) et le journal
+d'audit (6.3). Version 0.5.0, protocole 5 : un agent 0.4 est refusé par
+la console avec le motif « version incompatible ». C'est la première
+version qui se met à jour par la console ; elle s'installe à la main une
+dernière fois (SPEC.md, 7.9).
+
+**Règles couvertes** : MAJ-1 pour les agents, MAJ-2 à MAJ-8 ; critères
+6, 7, 9 et 10 du chapitre 7 de SPEC.md. Hors de la tranche : la mise à
+jour des consoles (MAJ-1, tranche 6) et le mode déployé par
+l'établissement (MODE-1, étape 9).
+
+**Clé du projet et versions signées** (`crates/surveo-identity`,
+`release.rs`) : chaque programme livré est décrit par un texte JSON
+{format, produit, système, version, taille, SHA-256}, signé en Ed25519
+par la clé du projet, précédé de l'étiquette `surveo-release-v1`. La
+signature porte sur ce texte exact : un champ qu'ajouterait une version
+future ne l'invalide pas aux yeux d'un poste plus ancien. La partie
+publique de la clé est inscrite dans le code (`PROJECT_KEY`) ; la clé
+privée, créée une fois le 2 novembre 2026, est rangée hors du dépôt
+(`~/.config/surveo/cle-projet.json`, lisible par son seul
+propriétaire). L'outil `surveo-signer` la crée (`cle`), signe un
+programme (`signer`, qui écrit `programme.maj` à côté) et vérifie le
+résultat avec la clé inscrite (`verifier`). `scripts/build.sh` signe
+l'agent de chaque système, le vérifie, et range les deux dans
+`mises-a-jour/` de chaque archive ; sans la clé, il prévient et fait les
+archives sans mises à jour.
+
+**Versions qui se parlent** (`crates/surveo-net`, `handshake.rs`) : le
+relais admet sa propre version du protocole et, pour un poste, les
+versions qu'il sait mettre à jour (`MIN_UPDATABLE_PROTOCOL`, 5 pour
+l'instant). Un poste se présente toujours, quelle que soit la version
+du relais : un relais plus récent le met à jour, un plus ancien le
+refuse et le dit à sa console (« poste d'une version plus récente que la
+console… : installer la même version sur la console »). Le relais note
+la version du protocole de chaque poste (`AgentPresence::protocol`) et
+ne remet à un poste plus ancien que sa mise à jour, jamais une commande
+de séance ni une image de diffusion. L'authentification, la commande
+`Update`, l'acquittement, la demande de morceaux, les morceaux et
+`AgentMsg::Updating` gardent leur forme d'une version à l'autre ; un
+test fixe leur JSON (`update_messages_keep_their_shape`).
+
+**Console** (`apps/console/src/engine/update.rs`) :
+
+- Au démarrage, elle lit `mises-a-jour/` à côté de son exécutable (ou le
+  dossier de `--mises-a-jour`) : chaque description doit être signée par
+  la clé du projet, décrire un agent de sa propre version, et
+  correspondre au programme (taille et empreinte). Ce qui est écarté est
+  dit, avec le motif, dans la carte des mises à jour.
+- Elle propose la version à chaque poste allumé plus ancien, sur le même
+  système, une fois par connexion, sauf pendant une séance de la salle
+  du poste (MAJ-4) — un poste trop ancien pour la rejoindre la reçoit
+  quand même. Versions figées : rien n'est proposé avant la décision du
+  référent, gardée dans `mises-a-jour.json` avec le réglage (MAJ-5).
+- Le poste tire le programme morceau par morceau (`AgentMsg::Fetch`,
+  256 Ko), que la console lit dans le fichier livré ; l'avancement vient
+  des morceaux demandés, puis de ce que le poste annonce (prête,
+  installation, échec). Le refus d'un poste (signature, système,
+  version) et un échec sont signalés à l'enseignant et consignés.
+- La version de l'agent de chaque poste est rangée avec la salle
+  (`salles.json`) ; quand elle change entre deux connexions, le journal
+  le dit (« Agent mis à jour en 0.5.1 (était en 0.5.0) »).
+- Un poste d'une version plus ancienne du protocole ne rejoint pas la
+  séance et n'est visé par aucune action de séance (MAJ-6).
+
+**Agent** (`apps/agent/src/update.rs`, `setup.rs`) :
+
+- À l'offre, il vérifie la signature avec la clé du projet, que la
+  version est faite pour son système et plus récente que la sienne, et
+  que le fichier proposé est bien celui que décrit la version signée ;
+  sinon il refuse avec le motif, sans rien tirer (MAJ-2).
+- Il tire le programme dans `maj/<version>.part`, redemande un morceau
+  qui ne vient pas en 10 s, vérifie l'empreinte, puis range la version
+  prête (`maj/surveo-agent-<version>`) avec sa description signée
+  (`maj/prete.json`), revérifiée au démarrage suivant.
+- Il l'installe dès qu'il n'est dans aucune séance : à la fin de la
+  séance, ou au démarrage, avant toute connexion (MAJ-4). Il annonce
+  d'abord l'installation à la console, après ce qui attendait d'être
+  envoyé.
+- Installation (`install_update`, sans droits d'administration, MAJ-3) :
+  l'exécutable en cours est renommé (`surveo-agent.old`, ce que Windows
+  permet pour un programme qui tourne), le nouveau prend sa place et se
+  lance avec les mêmes options, plus `--apres-mise-a-jour`. Si la
+  nouvelle version s'arrête dans les 3 s, l'ancienne reprend sa place et
+  l'échec est annoncé ; sinon l'ancien agent s'arrête. Le nouveau attend
+  jusqu'à 30 s que l'ancien rende le verrou, puis efface l'ancien
+  exécutable. L'inscription au démarrage de session, qui désigne le même
+  chemin, ne change pas.
+
+**Interface** : espace Administrer, carte « Mises à jour des postes »
+(versions livrées, réglage automatiques ou figées, décision, décompte
+des postes allumés, à mettre à jour et en cours, versions écartées) et
+liste des postes de la salle (système, version de l'agent, mise à jour).
+Sur la tuile, une marque dit où en est la mise à jour, et un poste trop
+ancien affiche « À mettre à jour » au lieu de son état.
+
+**Tests** (`cargo test`, 148, et une mesure ignorée par défaut) :
+versions signées (autre clé, description retouchée, champ ajouté),
+compatibilité des certificats sans rôle, rôles signés ; admission des
+versions du protocole ; relais réel (poste trop ancien ou plus récent
+refusé avec ce qu'il faut installer, rôles joints aux commandes, seule
+la mise à jour remise à un poste plus ancien) ; agent (version signée
+tirée et gardée après un redémarrage puis écartée une fois installée ;
+version non signée, d'un autre système, pas plus récente, ou fichier
+échangé : refusés sans rien tirer ; arrivée abîmée signalée ; morceau
+redemandé) ; console (proposition hors séance et une fois par
+connexion, morceaux servis, avancement, version installée consignée ;
+refus signalé ; versions figées puis décision ; poste d'un protocole plus
+ancien tenu hors de la séance ; versions livrées vérifiées au
+démarrage ; journal d'audit et export CSV ; rôles de la console qui a
+créé l'établissement, rôles donnés à une console d'avant) ; de bout en
+bout, un poste plus ancien dans une séance ne reçoit rien, puis à la
+clôture tire la version à travers le relais réel et l'installe intacte,
+et une console sans le rôle enseignant n'est pas obéie.
+
+**Vérifié avec de vrais exécutables** (2 novembre 2026, Fedora 44,
+écran X virtuel, console et agents sur le même poste, agents lancés
+sans installation pour ne pas toucher l'agent réel du poste) : une
+console 0.5.1, construite pour l'essai avec l'agent 0.5.1 signé par la
+clé du projet, et un agent 0.5.0. L'agent reçoit la version à sa
+connexion, la vérifie, remplace son exécutable, se relance avec les
+mêmes options et revient en 0.5.1 en 3 s ; l'ancien exécutable et
+`maj/` sont effacés ; la console le montre à jour et le journal dit
+« Agent mis à jour en 0.5.1 (était en 0.5.0) ». Second agent 0.5.0,
+versions figées : « Version 0.5.0 figée (la console livre la 0.5.1) » ;
+séance ouverte, puis mise à jour décidée : « À mettre à jour en 0.5.1
+après la séance », rien n'est envoyé ; à la clôture, la version part
+dans la seconde et le poste revient en 0.5.1.
+
+**Limites**
+
+- Windows : le remplacement de l'exécutable en cours et la relance n'ont
+  pas encore été éprouvés sur un vrai poste Windows.
+- La console ne se met pas à jour elle-même (tranche 6). Une mise à jour
+  ne remplace que l'exécutable de l'agent : une version qui aurait
+  besoin d'un autre fichier (une autre `WebView2Loader.dll`) devrait le
+  livrer autrement.
+- La clé du projet n'a pas de remplaçante : perdue, il faudrait inscrire
+  une nouvelle clé publique et réinstaller les agents à la main. Elle
+  est à sauvegarder hors de ce poste. Volée, elle permettrait de signer
+  du code pour tous les postes : à garder hors ligne quand la diffusion
+  sera publique (étape 9).
+- Un agent 0.4 ne sait pas se mettre à jour : passer à la 0.5 demande
+  d'arrêter l'agent en cours sur chaque poste, puis de lancer le nouveau
+  (LISEZMOI).
 
 
 ## 9. Interface et ergonomie

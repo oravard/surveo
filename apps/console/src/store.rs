@@ -7,7 +7,8 @@
 //! | `salles.json` | salles, postes et plans (SALLE-2, SALLE-3) |
 //! | `seance.json` | séance ouverte, ses restrictions, sa pédagogie et ses conversations, pour la reprendre si la console redémarre ; effacé à la clôture (CHAT-6) |
 //! | `listes.json` | listes de sites et d'applications de l'enseignant (WEB-4, APP-4) |
-//! | `journal.jsonl` | restrictions appliquées, une par ligne (MAIT-4) |
+//! | `journal.jsonl` | journal d'audit : restrictions appliquées (MAIT-4), séances, déploiement et mises à jour (AUDIT-1), une entrée par ligne |
+//! | `mises-a-jour.json` | réglage des mises à jour des postes : automatiques ou figées (MAJ-5) |
 //! | `bibliotheque.json` | modèles de TP, sondages et messages prédéfinis de l'enseignant (MODELE-3, SONDAGE-6, MSG-4) |
 //! | `fichiers/` | fichiers joints et distribués, nommés par leur empreinte SHA-256 |
 //! | `rendus.json` | rendus reçus par séance, et où ils sont rangés (RENDU-6) |
@@ -49,6 +50,9 @@ pub struct Station {
     pub label: String,
     /// Place sur le plan ; aucune : « poste à placer » (SALLE-3).
     pub pos: Option<Pos>,
+    /// Version de l'agent à sa dernière connexion (MAJ-8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// Une salle et son plan (SALLE-2) : une grille de `cols` × `rows` places.
@@ -137,16 +141,38 @@ pub struct Lists {
     pub apps: Vec<AppList>,
 }
 
-/// Une restriction consignée (MAIT-4) : qui, quoi, quand, où.
-#[derive(Serialize, Deserialize, Clone, Debug)]
+/// Une entrée du journal d'audit (AUDIT-2, MAIT-4) : qui, quoi, quand,
+/// où ; jamais le contenu des échanges (AUDITC-2).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct JournalEntry {
     pub at_ms: u64,
+    /// Nom de l'enseignant ou du référent de la console.
     pub teacher: String,
+    /// Salle de la séance, s'il y en a une.
+    #[serde(default)]
     pub room: String,
+    #[serde(default)]
     pub session: SessionId,
-    /// Toute la salle, ou les postes visés.
+    /// Toute la salle, les postes visés, ou ce sur quoi porte l'action.
     pub target: String,
     pub action: String,
+}
+
+/// Réglage des mises à jour des postes (MAJ-5).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UpdatePolicy {
+    /// Automatiques : chaque poste se met à jour hors séance. Sinon les
+    /// versions sont figées, jusqu'à ce que le référent en décide.
+    pub auto: bool,
+    /// Version dont le référent a décidé l'installation, versions figées.
+    #[serde(default)]
+    pub approved: Option<String>,
+}
+
+impl Default for UpdatePolicy {
+    fn default() -> Self {
+        Self { auto: true, approved: None }
+    }
 }
 
 /// TP lancé dans la séance : une copie du modèle (TP-1).
@@ -373,13 +399,28 @@ impl Store {
         save_json(&self.dir.join("listes.json"), l, false)
     }
 
-    /// Ajoute une ligne au journal des restrictions (MAIT-4).
+    /// Ajoute une entrée au journal d'audit (AUDIT-1, MAIT-4).
     pub fn append_journal(&self, e: &JournalEntry) -> Result<()> {
         use std::io::Write;
         std::fs::create_dir_all(&self.dir)?;
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("journal.jsonl"))?;
         writeln!(f, "{}", serde_json::to_string(e)?)?;
         Ok(())
+    }
+
+    /// Tout le journal d'audit, dans l'ordre ; une ligne illisible est
+    /// sautée.
+    pub fn journal(&self) -> Vec<JournalEntry> {
+        let text = std::fs::read_to_string(self.dir.join("journal.jsonl")).unwrap_or_default();
+        text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    }
+
+    pub fn update_policy(&self) -> UpdatePolicy {
+        load_json(&self.dir.join("mises-a-jour.json")).unwrap_or_default()
+    }
+
+    pub fn save_update_policy(&self, p: &UpdatePolicy) -> Result<()> {
+        save_json(&self.dir.join("mises-a-jour.json"), p, false)
     }
 
     pub fn library(&self) -> Library {

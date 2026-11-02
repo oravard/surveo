@@ -2,7 +2,8 @@
   // Tuile d'un poste (SPEC.md, AFF-2) : numéro, état toujours écrit en
   // toutes lettres (ACCES-4), libellé, restrictions en cours, avancement
   // dans le TP (TP-8), demande d'aide et son rang (AIDE-2), message non lu
-  // (CHAT-4), écran montré à la classe (DIFF-3), et l'image de l'écran
+  // (CHAT-4), écran montré à la classe (DIFF-3), mise à jour attendue ou en
+  // cours (MAJ-6, MAJ-8), et l'image de l'écran
   // quand l'enseignant affiche les écrans (AFF-4). Un clic sélectionne (SEL-1) ; le menu court porte
   // les actions propres au poste (SEL-5). Un fichier glissé dessus lui est
   // distribué (DISTRIB-1).
@@ -46,7 +47,15 @@
 
   const selected = $derived(selection.has(station.member));
   const stateText = $derived(
-    station.state === 'off' ? 'Éteint' : station.state === 'in_session' ? 'Dans la séance' : inSession ? 'Hors séance' : 'Allumé',
+    station.state === 'off'
+      ? 'Éteint'
+      : station.state === 'in_session'
+        ? 'Dans la séance'
+        : station.outdated
+          ? 'À mettre à jour'
+          : inSession
+            ? 'Hors séance'
+            : 'Allumé',
   );
   const thumb = $derived(thumbs.get(station.member));
   const showScreen = $derived(screensOn && station.state === 'in_session');
@@ -59,11 +68,14 @@
 
   /** Restrictions en cours, avec leur icône et leur nom (ACCES-4). */
   const flags = $derived.by(() => {
-    const f: { icon: 'pause' | 'globe' | 'appx' | 'wifioff' | 'clock' | 'file' | 'poll' | 'hand' | 'msg' | 'cast'; text: string; warn?: boolean; help?: boolean; label?: string }[] = [];
+    const f: { icon: 'pause' | 'globe' | 'appx' | 'wifioff' | 'clock' | 'file' | 'poll' | 'hand' | 'msg' | 'cast' | 'up'; text: string; warn?: boolean; help?: boolean; label?: string }[] = [];
     // La demande d'aide, le signal le plus urgent, vient en premier (ERGO-4).
     if (station.help !== null) f.push({ icon: 'hand', text: `Demande d'aide, rang ${station.help}`, help: true, label: String(station.help) });
     if (station.unread) f.push({ icon: 'msg', text: `${station.unread} message${station.unread > 1 ? 's' : ''} non lu${station.unread > 1 ? 's' : ''}`, help: true });
     if (station.state === 'off') return f;
+    // Un poste trop ancien ne rejoint pas la séance : la tuile dit pourquoi
+    // (MAJ-6).
+    if (station.update !== null) f.push({ icon: 'up', text: station.update, warn: station.update_warning || station.outdated });
     if (station.sharing) f.push({ icon: 'cast', text: 'Écran montré à la classe' });
     if (station.tp?.late) f.push({ icon: 'clock', text: 'En retard sur l’étape', warn: true });
     if (station.pause !== null) f.push({ icon: 'pause', text: 'Écran en pause' });
@@ -108,7 +120,13 @@
     draggable="true"
     {ondragstart}
     onclick={click}
-    title={[station.label, station.os, station.mode === 'sans_admin' ? 'sans droits d’administration' : station.mode === 'etablissement' ? 'déployé par l’établissement' : null]
+    title={[
+      station.label,
+      station.os,
+      station.mode === 'sans_admin' ? 'sans droits d’administration' : station.mode === 'etablissement' ? 'déployé par l’établissement' : null,
+      station.version ? `agent ${station.version}` : null,
+      station.update,
+    ]
       .filter(Boolean)
       .join(' · ')}
   >

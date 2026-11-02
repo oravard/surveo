@@ -9,7 +9,7 @@ use surveo_protocol::*;
 use surveo_relay_core::{Frame, LocalConsole, Relay, RelayConfig};
 
 fn info(label: &str) -> AgentInfo {
-    AgentInfo { label: label.into(), os: "test".into(), version: "0".into(), kind: PosteKind::Salle, mode: DeployMode::SansAdmin }
+    AgentInfo { label: label.into(), os: "test".into(), version: "0".into(), kind: PosteKind::Salle, mode: DeployMode::SansAdmin, platform: this_platform() }
 }
 
 async fn next_text(c: &mut LocalConsole) -> ToConsole {
@@ -38,7 +38,7 @@ async fn routes_between_members_of_one_establishment() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1");
+    let mut console = relay.attach_console("console-1", &[Right::Teacher]);
     assert_eq!(next_text(&mut console).await, ToConsole::Roster { agents: vec![] });
 
     // Un poste de la salle B204 se connecte : la salle vient de son certificat.
@@ -54,7 +54,8 @@ async fn routes_between_members_of_one_establishment() {
     // Commande adressée à la salle, puis acquittement remonté à la console.
     let cmd = Command::Identify { number: "07".into(), seconds: 5 };
     console.sender.send(&FromConsole::Send { id: 9, to: Target::Room("b204".into()), cmd: cmd.clone() });
-    assert_eq!(next_command(&mut ws).await, ToAgent::Command { from: "console-1".into(), id: 9, cmd });
+    // La commande porte les rôles de la console émettrice (CONF-3).
+    assert_eq!(next_command(&mut ws).await, ToAgent::Command { from: "console-1".into(), rights: vec![Right::Teacher], id: 9, cmd });
     let ack = AgentMsg::Ack { id: 9, ok: true, detail: None };
     ws.send(WsMessage::Text(serde_json::to_string(&ack).unwrap().into())).await.unwrap();
     assert_eq!(next_text(&mut console).await, ToConsole::FromAgent { from: "poste-1".into(), msg: ack.clone() });
@@ -134,7 +135,7 @@ async fn refuses_a_member_of_another_establishment() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1");
+    let mut console = relay.attach_console("console-1", &[Right::Teacher]);
     let _ = next_text(&mut console).await;
 
     // Poste d'un autre établissement : il ne reconnaît pas le relais.
@@ -149,6 +150,31 @@ async fn refuses_a_member_of_another_establishment() {
     match next_text(&mut console).await {
         ToConsole::Refused { reason, .. } => assert!(reason.contains("autre établissement"), "{reason}"),
         other => panic!("{other:?}"),
+    }
+    assert_eq!(relay.agent_count(), 0);
+}
+
+/// Un poste trop ancien pour être mis à jour, ou plus récent que la
+/// console, est refusé avec un motif qui dit quoi installer (MAJ-6).
+#[tokio::test]
+async fn refuses_stations_of_another_protocol_with_what_to_install() {
+    let etab = Establishment::create("A");
+    let trust = etab.trust();
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None })
+        .await
+        .unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let mut console = relay.attach_console("console-1", &Right::ALL);
+    let _ = next_text(&mut console).await;
+    let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
+    let agent = Identity::enroll_agent(&package, "poste-1").unwrap();
+
+    let e = handshake::connect_as(&addr, &agent, &trust, Some(&info("PC-01")), MIN_UPDATABLE_PROTOCOL - 1).await.unwrap_err();
+    assert!(e.to_string().contains("installer sur ce poste la même version"), "{e:#}");
+    let e = handshake::connect_as(&addr, &agent, &trust, Some(&info("PC-01")), PROTOCOL_VERSION + 1).await.unwrap_err();
+    assert!(e.to_string().contains("installer la même version sur la console"), "{e:#}");
+    for _ in 0..2 {
+        assert!(matches!(next_text(&mut console).await, ToConsole::Refused { .. }));
     }
     assert_eq!(relay.agent_count(), 0);
 }
@@ -171,7 +197,7 @@ async fn cast_frames_fan_out_and_keep_only_the_latest() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1");
+    let mut console = relay.attach_console("console-1", &[Right::Teacher]);
     let _ = next_text(&mut console).await;
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let mut ws = vec![];
@@ -231,7 +257,7 @@ async fn a_station_never_reaches_another_station() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1");
+    let mut console = relay.attach_console("console-1", &[Right::Teacher]);
     let _ = next_text(&mut console).await;
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let a = Identity::enroll_agent(&package, "poste-1").unwrap();
@@ -280,7 +306,7 @@ async fn measure_cast_to_30_stations() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let console = relay.attach_console("console-1");
+    let console = relay.attach_console("console-1", &[Right::Teacher]);
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let t0 = Instant::now();
     let received = Arc::new(AtomicU64::new(0));

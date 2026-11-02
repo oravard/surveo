@@ -1,7 +1,7 @@
-Surveo {VERSION} — version d'essai « séance, maîtrise, pédagogie et communication »
-====================================================================================
+Surveo {VERSION} — version d'essai « mises à jour et confiance »
+=================================================================
 
-Cette version contient les quatre premières tranches de Surveo :
+Cette version contient les cinq premières tranches de Surveo :
   - la console de l'enseignant, avec son relais intégré (aucun serveur) ;
   - l'agent des postes élèves ;
   - le plan de la salle, les miniatures des écrans, l'ouverture, la
@@ -13,16 +13,23 @@ Cette version contient les quatre premières tranches de Surveo :
   - la pédagogie : modèles de TP, suivi des étapes, rendus des élèves,
     distribution de fichiers, sondages ;
   - la communication : messages, conversation avec chaque poste,
-    demande d'aide, diffusion d'écran.
+    demande d'aide, diffusion d'écran ;
+  - les mises à jour des postes par la console, signées par le projet
+    Surveo, et l'espace « Administrer » : versions des postes, réglage
+    des mises à jour, journal d'audit.
 
-Elle remplace la version « séance, maîtrise et pédagogie » :
-installez-la à la fois sur la console et sur tous les postes. Un agent
-de l'ancienne version est refusé par la nouvelle console (« version
-incompatible »). Les salles, les postes, les listes et la bibliothèque
-sont gardés.
+C'est la première version qui met les postes à jour toute seule. Elle
+s'installe donc à la main une dernière fois, sur la console et sur tous
+les postes (voir 2., « Remplacer un agent déjà installé »). Ensuite, il
+suffira d'installer une nouvelle console : elle mettra à jour les postes
+d'elle-même. Un agent 0.4 est refusé par cette console (« version
+incompatible »). Les salles, les postes et leur place sur le plan, les
+listes et la bibliothèque sont gardés.
 
 Elle fonctionne sur un réseau local, sans Internet. Les exécutables ne
-sont pas encore signés.
+sont pas encore signés en Authenticode ; les mises à jour, elles, sont
+signées par la clé du projet, et un poste refuse toute mise à jour qui
+ne l'est pas.
 
 
 1. Poste de l'enseignant : la console
@@ -30,6 +37,8 @@ sont pas encore signés.
 
   Windows : surveo-console.exe (garder WebView2Loader.dll à côté).
   Linux   : ./surveo-console
+  Gardez aussi le dossier mises-a-jour à côté de la console : il contient
+  les agents qu'elle propose aux postes plus anciens.
 
   - Au premier lancement, créez l'établissement (un nom, et votre nom
     tel que les élèves le verront).
@@ -66,6 +75,14 @@ sont pas encore signés.
 
   Désinstaller : surveo-agent --desinstaller (lancé depuis n'importe
   quel dossier). Le poste n'est plus rattaché et rien ne reste.
+
+  Remplacer un agent déjà installé (passage de la 0.4 à cette version) :
+  arrêtez d'abord l'agent en cours, puis lancez le nouveau comme
+  ci-dessus. Le poste garde son identité et sa place sur le plan.
+    Windows : Gestionnaire des tâches > surveo-agent.exe > Fin de tâche
+    Linux   : pkill -f surveo-agent
+  N'utilisez pas --desinstaller pour cela : le poste perdrait son
+  identité et serait à replacer sur le plan.
 
   Windows : sans signature, SmartScreen avertit au premier lancement
   (« Informations complémentaires », puis « Exécuter quand même »).
@@ -168,14 +185,39 @@ sont pas encore signés.
     effacées.
 
 
+  Mises à jour et administration :
+  - « Administrer » (en haut, à côté de Séance) : rôles de cette console,
+    version de l'agent de chaque poste, réglage des mises à jour, paquet
+    d'installation, journal d'audit.
+  - Le dossier mises-a-jour, à côté de la console, contient l'agent de
+    cette version pour Windows et pour Linux, signé. Gardez-le à côté de
+    surveo-console : c'est lui que la console propose aux postes.
+  - Mises à jour automatiques (par défaut) : un poste plus ancien que la
+    console se met à jour dès qu'il est hors séance, et redémarre seul ;
+    la tuile et la liste des postes disent où il en est. Une mise à jour
+    ne s'installe jamais pendant une séance.
+  - « Figées » : les postes gardent leur version ; « Mettre à jour les
+    postes en … » décide une fois pour toutes, y compris pour les postes
+    éteints, à leur retour.
+  - Le journal d'audit consigne les séances, les restrictions, les
+    paquets d'installation et les mises à jour ; « Exporter… » l'enregistre
+    pour un tableur.
+  Pour l'essayer dès cette version, il faudra une version suivante de la
+  console : celle-ci ne peut mettre à jour que des agents plus anciens
+  qu'elle, à partir de cette version.
+
+
 4. Limites connues de cette version
 -----------------------------------
 
   - Postes de salle seulement (pas de poste personnel, pas de noms
     d'élèves) ; vue plan seulement.
-  - Une seule console par établissement ; elle détient la clé de
-    l'établissement et la bibliothèque des TP : la sauvegarder avec le
-    dossier
+  - Une seule console par établissement, qui détient les trois rôles
+    (enseignant, technicien, établissement) ; l'appairage d'autres
+    consoles viendra avec la tranche suivante. La console ne se met pas
+    encore à jour elle-même : on installe la nouvelle à la main.
+  - La console détient la clé de l'établissement et la bibliothèque des
+    TP : la sauvegarder avec le dossier
       Windows : %LOCALAPPDATA%\Surveo\Console
       Linux   : ~/.local/share/surveo/console
   - Les postes trouvent la console par une recherche sur le réseau

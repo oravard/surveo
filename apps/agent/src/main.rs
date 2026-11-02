@@ -707,7 +707,21 @@ fn main() {
         }
     }
 
-    let _lock = match setup::lock(&dir) {
+    // Relance après une mise à jour : l'ancien agent rend le verrou en
+    // s'arrêtant (IMPL.md, 7.5).
+    let after_update = flag(setup::AFTER_UPDATE);
+    if after_update {
+        setup::finish_update();
+    }
+    let mut lock = setup::lock(&dir);
+    for _ in 0..if after_update { 60 } else { 0 } {
+        if !matches!(lock, Ok(None)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        lock = setup::lock(&dir);
+    }
+    let _lock = match lock {
         Ok(Some(l)) => l,
         Ok(None) => {
             log::info!("un agent tourne déjà pour ce compte");

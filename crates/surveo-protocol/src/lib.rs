@@ -12,12 +12,27 @@
 //! un agent envoie des [`AgentMsg`], une console des [`FromConsole`] ;
 //! le relais remet aux agents des [`ToAgent`] et aux consoles des
 //! [`ToConsole`].
+//!
+//! **Formes figées depuis le protocole 5** : un poste d'une version plus
+//! ancienne se connecte encore pour recevoir sa mise à jour (SPEC.md,
+//! MAJ-6 ; IMPL.md, 7.5). Ce qu'il échange alors ne doit jamais changer
+//! de forme : l'authentification (`surveo-net`), [`ToAgent::Command`],
+//! [`Command::Update`] et [`UpdateOffer`], [`AgentMsg::Ack`],
+//! [`AgentMsg::Fetch`], [`AgentMsg::Updating`], les trames
+//! [`BinKind::Chunk`]. On peut y ajouter des champs facultatifs, jamais
+//! en retirer ni en renommer.
 
 use serde::{Deserialize, Serialize};
 
-/// Version du protocole, échangée à l'authentification. Un pair d'une
-/// autre version est refusé avec un motif explicite.
-pub const PROTOCOL_VERSION: u16 = 4;
+/// Version du protocole, échangée à l'authentification. Un poste d'une
+/// version plus ancienne, à partir de [`MIN_UPDATABLE_PROTOCOL`], est
+/// accepté pour sa seule mise à jour ; tout autre écart est refusé avec un
+/// motif explicite.
+pub const PROTOCOL_VERSION: u16 = 5;
+
+/// Plus ancienne version du protocole qu'une console sait mettre à jour :
+/// la première dont l'agent sait recevoir une mise à jour.
+pub const MIN_UPDATABLE_PROTOCOL: u16 = 5;
 
 /// Taille d'un morceau de fichier. Le destinataire tire les morceaux un
 /// par un et redemande celui qui se perd (IMPL.md, 3.1).
@@ -71,6 +86,35 @@ pub enum DeployMode {
     Etablissement,
 }
 
+/// Rôle d'une console (SPEC.md, ROLE-1), porté par son certificat : une
+/// console en détient un ou plusieurs (ROLE-2).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum Right {
+    /// Conduire les séances (chap. 1 à 4).
+    Teacher,
+    /// Référent de salle ou technicien : postes, déploiement, mises à
+    /// jour (chap. 7).
+    Technician,
+    /// Établissement : journal d'audit, modules sensibles, conservation
+    /// (chap. 8).
+    Establishment,
+}
+
+impl Right {
+    pub const ALL: [Right; 3] = [Right::Teacher, Right::Technician, Right::Establishment];
+
+    /// Nom du rôle, tel que SPEC.md le donne.
+    pub fn label(self) -> &'static str {
+        match self {
+            Right::Teacher => "enseignant",
+            Right::Technician => "technicien",
+            Right::Establishment => "établissement",
+        }
+    }
+}
+
 /// Ce qu'un agent dit de lui à l'authentification. Le nom d'ordinateur
 /// n'est qu'un libellé (SPEC.md, 1.1).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -80,6 +124,16 @@ pub struct AgentInfo {
     pub version: String,
     pub kind: PosteKind,
     pub mode: DeployMode,
+    /// Système et processeur, `windows-x86_64`, `linux-x86_64` : ce qui
+    /// choisit la mise à jour à lui envoyer (MAJ-1).
+    #[serde(default)]
+    pub platform: String,
+}
+
+/// Système et processeur de ce programme, au format de
+/// [`AgentInfo::platform`].
+pub fn this_platform() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// Un agent connecté au relais. La salle vient de son certificat, signé
@@ -89,6 +143,52 @@ pub struct AgentPresence {
     pub member: MemberId,
     pub room: Option<RoomId>,
     pub info: AgentInfo,
+    /// Version du protocole du poste. Plus ancienne que celle du relais :
+    /// le poste n'est là que pour sa mise à jour (MAJ-6).
+    #[serde(default)]
+    pub protocol: u16,
+}
+
+impl AgentPresence {
+    /// Le poste parle une version plus ancienne du protocole : il ne
+    /// rejoint aucune séance tant qu'il n'est pas à jour (MAJ-6).
+    pub fn outdated(&self) -> bool {
+        self.protocol < PROTOCOL_VERSION
+    }
+}
+
+/// Mise à jour proposée à un poste (MAJ-1, MAJ-2) : la description de la
+/// version, signée par le projet Surveo, et le fichier à tirer. Le poste
+/// vérifie la signature avant de rien télécharger ; un relais ne peut ni
+/// la fabriquer ni la modifier. Forme figée (voir l'en-tête).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UpdateOffer {
+    /// Description de la version, en JSON, telle qu'elle a été signée
+    /// (`surveo_identity::release`).
+    pub manifest: String,
+    /// Signature Ed25519 de `manifest`, en hexadécimal.
+    pub sig: String,
+    /// Le programme, tiré morceau par morceau comme un fichier distribué.
+    pub file: FileOffer,
+}
+
+/// Où en est la mise à jour d'un poste, qu'il annonce (MAJ-4).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum UpdateState {
+    /// Téléchargée et vérifiée : elle s'installera à la fin de la séance.
+    Ready,
+    /// Le poste l'installe et redémarre.
+    Installing,
+    /// Arrivée abîmée ou impossible à installer.
+    Failed { reason: String },
+}
+
+/// Compare deux versions `0.5.1` ; rend `None` si l'une est illisible.
+pub fn version_cmp(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let parse = |s: &str| -> Option<Vec<u32>> { s.trim().split('.').map(|p| p.parse().ok()).collect() };
+    Some(parse(a)?.cmp(&parse(b)?))
 }
 
 /// Séance à laquelle un poste est relié (SPEC.md, 1.4).
@@ -405,6 +505,22 @@ pub enum Command {
     /// Diffusion d'écran que le poste reçoit ou dont il est la source, ou
     /// aucune (DIFF-1 à DIFF-5).
     Cast { session: SessionId, cast: Option<CastInfo> },
+    /// Mise à jour à installer hors séance (MAJ-1 à MAJ-4) : le poste
+    /// vérifie la signature, tire le fichier, et l'installe quand il n'est
+    /// dans aucune séance. Seule commande remise à un poste d'une version
+    /// plus ancienne. Forme figée (voir l'en-tête).
+    Update { update: UpdateOffer },
+}
+
+impl Command {
+    /// Rôle qu'une console doit détenir pour que le poste exécute cette
+    /// commande (CONF-3).
+    pub fn right(&self) -> Right {
+        match self {
+            Command::Update { .. } => Right::Technician,
+            _ => Right::Teacher,
+        }
+    }
 }
 
 /// À qui une console adresse une commande.
@@ -427,8 +543,16 @@ pub enum FromConsole {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ToAgent {
-    /// `from` est la console émettrice, authentifiée par le relais.
-    Command { from: MemberId, id: u64, cmd: Command },
+    /// `from` est la console émettrice, authentifiée par le relais, et
+    /// `rights` les rôles que son certificat lui accorde : le poste
+    /// n'exécute que ce qu'ils permettent (CONF-3). Forme figée.
+    Command {
+        from: MemberId,
+        #[serde(default)]
+        rights: Vec<Right>,
+        id: u64,
+        cmd: Command,
+    },
 }
 
 /// État de l'image d'écran d'un poste.
@@ -505,6 +629,8 @@ pub enum AgentMsg {
     /// L'élève écrit à l'enseignant (CHAT-1) ; la console confirme en
     /// renvoyant la ligne au poste ([`Command::Chat`]).
     Say { session: SessionId, id: String, text: String },
+    /// Où en est la mise à jour `version` du poste (MAJ-4). Forme figée.
+    Updating { version: String, state: UpdateState },
 }
 
 /// Relais → console.
@@ -718,6 +844,47 @@ mod tests {
         assert_eq!(old, AgentMsg::Status { session: None, screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off });
         let none = serde_json::to_string(&Restrictions::default()).unwrap();
         assert_eq!(none, "{}");
+    }
+
+    /// Ce qu'un poste d'une version plus ancienne reçoit et envoie pour sa
+    /// mise à jour ne change jamais de forme (en-tête du module).
+    #[test]
+    fn update_messages_keep_their_shape() {
+        let file = FileOffer { id: "maj-1".into(), name: "surveo-agent".into(), size: 3, sha256: "ab".into() };
+        let cmd = ToAgent::Command {
+            from: "console-1".into(),
+            rights: vec![Right::Technician],
+            id: 4,
+            cmd: Command::Update { update: UpdateOffer { manifest: "{}".into(), sig: "00".into(), file } },
+        };
+        let s = serde_json::to_string(&cmd).unwrap();
+        assert_eq!(
+            s,
+            r#"{"t":"command","from":"console-1","rights":["technician"],"id":4,"cmd":{"t":"update","update":{"manifest":"{}","sig":"00","file":{"id":"maj-1","name":"surveo-agent","size":3,"sha256":"ab"}}}}"#
+        );
+        // Un champ ajouté plus tard ne gêne pas un poste plus ancien.
+        let later = s.replacen(r#""id":4"#, r#""id":4,"seal":"x""#, 1);
+        assert_eq!(serde_json::from_str::<ToAgent>(&later).unwrap(), cmd);
+        let up = AgentMsg::Updating { version: "0.5.1".into(), state: UpdateState::Failed { reason: "abîmée".into() } };
+        assert_eq!(serde_json::to_string(&up).unwrap(), r#"{"t":"updating","version":"0.5.1","state":{"t":"failed","reason":"abîmée"}}"#);
+        let fetch = AgentMsg::Fetch { file: "maj-1".into(), offset: 0, len: 9 };
+        assert_eq!(serde_json::to_string(&fetch).unwrap(), r#"{"t":"fetch","file":"maj-1","offset":0,"len":9}"#);
+        assert_eq!(cmd_right(&cmd), Right::Technician);
+    }
+
+    fn cmd_right(m: &ToAgent) -> Right {
+        let ToAgent::Command { cmd, .. } = m;
+        cmd.right()
+    }
+
+    #[test]
+    fn versions_compare_numerically() {
+        use std::cmp::Ordering::*;
+        assert_eq!(version_cmp("0.5.0", "0.10.0"), Some(Less));
+        assert_eq!(version_cmp("0.5.1", "0.5.1"), Some(Equal));
+        assert_eq!(version_cmp("1.0.0", "0.9.9"), Some(Greater));
+        assert_eq!(version_cmp("0.5", "0.5.0"), Some(Less));
+        assert_eq!(version_cmp("0.5.x", "0.5.0"), None);
     }
 
     #[test]

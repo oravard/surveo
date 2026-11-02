@@ -4,7 +4,14 @@
 # (relais intégré) pour Linux et pour Windows, compilés depuis Linux.
 #
 # Résultat dans dist/ : surveo-<version>-linux.tar.gz et
-# surveo-<version>-windows.zip, avec leurs empreintes SHA-256.
+# surveo-<version>-windows.zip, avec leurs empreintes SHA-256. Chaque
+# archive porte aussi, dans mises-a-jour/, l'agent de cette version pour
+# chaque système, signé par la clé du projet : la console le propose aux
+# postes plus anciens (SPEC.md, 7.6 ; IMPL.md, 7.5).
+#
+# La clé du projet est lue dans $SURVEO_CLE_PROJET, par défaut
+# ~/.config/surveo/cle-projet.json ; elle ne doit jamais entrer dans le
+# dépôt. Sans elle, les archives sont faites sans mises à jour.
 #
 # Usage : scripts/build.sh [--linux-seul]
 set -euo pipefail
@@ -12,25 +19,46 @@ cd "$(dirname "$0")/.."
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 WIN=x86_64-pc-windows-gnu
+KEY=${SURVEO_CLE_PROJET:-$HOME/.config/surveo/cle-projet.json}
 
 echo "== Interfaces"
 (cd ui && npm ci --no-audit --no-fund --silent && npm run --silent build)
 
 echo "== Linux"
-cargo build --release -p surveo-agent -p surveo-console
+cargo build --release -p surveo-agent -p surveo-console -p surveo-identity --bin surveo-agent --bin surveo-console --bin surveo-signer
 if [[ "${1:-}" != "--linux-seul" ]]; then
   echo "== Windows"
   cargo build --release --target "$WIN" -p surveo-agent -p surveo-console
 fi
 
 rm -rf dist && mkdir -p dist
+
+# Agents signés, livrés avec la console (MAJ-1, MAJ-2).
+UPDATES=dist/mises-a-jour
+if [[ -f "$KEY" ]]; then
+  echo "== Mises à jour signées"
+  mkdir -p "$UPDATES"
+  sign() { # $1 = plateforme, $2 = programme, $3 = nom livré
+    cp "$2" "$UPDATES/$3"
+    target/release/surveo-signer signer "$KEY" agent "$1" "$VERSION" "$UPDATES/$3" > /dev/null
+    target/release/surveo-signer verifier "$UPDATES/$3.maj"
+  }
+  sign linux-x86_64 target/release/surveo-agent "surveo-agent-$VERSION-linux-x86_64"
+  if [[ "${1:-}" != "--linux-seul" ]]; then
+    sign windows-x86_64 target/$WIN/release/surveo-agent.exe "surveo-agent-$VERSION-windows-x86_64.exe"
+  fi
+else
+  echo "!! Clé du projet introuvable ($KEY) : archives sans mises à jour" >&2
+fi
+
 assemble() { # $1 = système, puis les fichiers à livrer
   local os=$1; shift
   local dir="dist/surveo-$VERSION-$os"
   mkdir -p "$dir"
   cp "$@" "$dir/"
+  if [[ -d "$UPDATES" ]]; then cp -r "$UPDATES" "$dir/"; fi
   sed "s/{VERSION}/$VERSION/" scripts/LISEZMOI.txt > "$dir/LISEZMOI.txt"
-  (cd "$dir" && sha256sum -- * > SHA256SUMS)
+  (cd "$dir" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum -- > SHA256SUMS)
 }
 
 assemble linux target/release/surveo-agent target/release/surveo-console
@@ -42,5 +70,6 @@ if [[ "${1:-}" != "--linux-seul" ]]; then
   (cd dist && rm -f "surveo-$VERSION-windows.zip" && zip -qr "surveo-$VERSION-windows.zip" "surveo-$VERSION-windows")
 fi
 
+rm -rf "$UPDATES"
 (cd dist && sha256sum -- *.tar.gz *.zip 2>/dev/null > SHA256SUMS || true)
 ls -l dist

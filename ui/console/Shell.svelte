@@ -1,8 +1,8 @@
 <script lang="ts">
   // Espaces de la console (SPEC.md, ESPACE-1, ESPACE-2) : Séance (plan de
-  // la salle, panneau latéral, barre d'actions) et Préparer (la
-  // bibliothèque). Changer d'espace ne ferme pas la séance, qu'un bandeau
-  // rappelle (ESPACE-4). Administrer viendra avec le chapitre 6.
+  // la salle, panneau latéral, barre d'actions), Préparer (la
+  // bibliothèque) et Administrer, selon les rôles (ESPACE-3). Changer
+  // d'espace ne ferme pas la séance, qu'un bandeau rappelle (ESPACE-4).
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
   import { ui, selection, type DialogKind } from './store.svelte';
@@ -16,6 +16,7 @@
   import RoomDialog from './RoomDialog.svelte';
   import PackageDialog from './PackageDialog.svelte';
   import Prepare from './Prepare.svelte';
+  import Administer from './Administer.svelte';
 
   let dialog: DialogKind = $state(null);
   const show = (d: DialogKind) => (dialog = d);
@@ -38,7 +39,7 @@
 
 <div class="shell">
   <TopBar {show} />
-  {#if ui.space === 'preparer'}
+  {#if ui.space !== 'seance'}
     {#if view.session}
       <div class="reminder" role="status">
         <span class="live" aria-hidden="true"></span>
@@ -46,7 +47,11 @@
         <button type="button" class="btn" onclick={() => (ui.space = 'seance')}><Icon name="room" />Revenir à la séance</button>
       </div>
     {/if}
-    <Prepare />
+    {#if ui.space === 'preparer'}
+      <Prepare />
+    {:else}
+      <Administer {show} />
+    {/if}
   {:else}
   <Banners />
   <div class="main">

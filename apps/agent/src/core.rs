@@ -9,18 +9,23 @@
 //! ([`crate::restrict`]), son TP, ses fichiers et le sondage
 //! ([`crate::peda`]), sa conversation et la diffusion en cours
 //! ([`crate::comm`]).
+//!
+//! Le poste n'exécute une commande que si la console émettrice détient le
+//! rôle qu'elle demande (CONF-3) ; une mise à jour s'installe hors séance
+//! ([`crate::update`], MAJ-4).
 
 use crate::comm::{Comm, CommView};
 use crate::peda::{PanelView, Peda};
 use crate::restrict::{Restrictor, RestrictionsView};
 use crate::setup;
+use crate::update::{Ready, Updater};
 use anyhow::{anyhow, Result};
 use futures_util::{SinkExt, StreamExt};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use surveo_identity::{Identity, Package, Trust};
+use surveo_identity::{Identity, Package, Trust, VerifyingKey};
 use surveo_net::{discovery, handshake, ClientWs, Refused, WsMessage};
 use surveo_platform::capture::{self, Capture, CaptureEvent, CaptureOptions};
 use surveo_platform::proxy::{SystemProxy, UserProxy};
@@ -74,6 +79,10 @@ pub trait Ui: Send + Sync + 'static {
     fn cast_frame(&self, _jpeg: &[u8]) {}
 }
 
+/// Installe le programme vérifié d'une mise à jour et relance l'agent ;
+/// ne rend la main qu'en cas d'échec ([`setup::install_update`]).
+pub type Installer = Arc<dyn Fn(&Path) -> Result<()> + Send + Sync>;
+
 pub struct AgentSetup {
     pub dir: PathBuf,
     pub package: Package,
@@ -88,6 +97,9 @@ pub struct AgentSetup {
     /// Dossier Surveo de l'élève, où arrivent les fichiers distribués
     /// (DISTRIB-2).
     pub files_dir: PathBuf,
+    /// Clé qui signe les mises à jour : celle du projet Surveo (MAJ-2).
+    pub update_key: VerifyingKey,
+    pub installer: Installer,
 }
 
 impl AgentSetup {
@@ -98,9 +110,21 @@ impl AgentSetup {
             version: env!("CARGO_PKG_VERSION").into(),
             kind: package.kind,
             mode: DeployMode::SansAdmin,
+            platform: this_platform(),
         };
         let files_dir = surveo_platform::files::documents_dir().join("Surveo");
-        Self { dir, package, identity, info, synthetic_screen: None, discovery_port: DISCOVERY_PORT, proxy: Arc::new(SystemProxy), files_dir }
+        Self {
+            dir,
+            package,
+            identity,
+            info,
+            synthetic_screen: None,
+            discovery_port: DISCOVERY_PORT,
+            proxy: Arc::new(SystemProxy),
+            files_dir,
+            update_key: surveo_identity::release::project_key(),
+            installer: Arc::new(|p: &Path| setup::install_update(p)),
+        }
     }
 }
 
@@ -215,8 +239,9 @@ struct Agent {
     restrictor: Arc<Mutex<Restrictor>>,
     peda: Arc<Mutex<Peda>>,
     comm: Arc<Mutex<Comm>>,
-    /// Messages du TP, des rendus, du sondage et de la conversation à
-    /// envoyer.
+    updater: Arc<Mutex<Updater>>,
+    /// Messages du TP, des rendus, du sondage, de la conversation et de la
+    /// mise à jour à envoyer.
     peda_rx: mpsc::UnboundedReceiver<AgentMsg>,
     /// Signale un changement de l'état annoncé, trouvé par les
     /// vérifications périodiques ou venu de l'élève.
@@ -246,18 +271,21 @@ pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Futu
     let (changes_tx, changes_rx) = mpsc::channel(4);
     let (peda_tx, peda_rx) = mpsc::unbounded_channel();
     let comm = Arc::new(Mutex::new(Comm::new(ui.clone(), setup.info.kind, peda_tx.clone(), changes_tx.clone())));
-    let peda = Peda::new(ui.clone(), setup.dir.clone(), setup.files_dir.clone(), setup.info.kind, peda_tx, changes_tx.clone(), now_ms());
+    let peda = Peda::new(ui.clone(), setup.dir.clone(), setup.files_dir.clone(), setup.info.kind, peda_tx.clone(), changes_tx.clone(), now_ms());
     let peda = Arc::new(Mutex::new(peda));
     let restrictor = Arc::new(Mutex::new(Restrictor::new(ui.clone(), setup.dir.clone(), setup.proxy.clone())));
+    let updater = Updater::new(&setup.dir, setup.update_key, &setup.info.version, &setup.info.platform, peda_tx);
+    let updater = Arc::new(Mutex::new(updater));
     let student = Student { peda: peda.clone(), comm: comm.clone() };
     let run = async move {
         let (frames_tx, frames_rx) = mpsc::channel(2);
         {
-            let (r, p) = (restrictor.clone(), peda.clone());
+            let (r, p, u) = (restrictor.clone(), peda.clone(), updater.clone());
             tokio::spawn(async move {
                 let mut every = tokio::time::interval(CHECK_PERIOD);
                 loop {
                     every.tick().await;
+                    u.lock().unwrap().tick(now_ms());
                     let restricted = r.lock().unwrap().tick();
                     let taught = p.lock().unwrap().tick(now_ms());
                     if restricted || taught {
@@ -282,9 +310,15 @@ pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Futu
             restrictor,
             peda,
             comm,
+            updater,
             peda_rx,
             changes_rx,
         };
+        // Une version prête d'un démarrage précédent s'installe avant toute
+        // connexion (MAJ-4).
+        if let Some(r) = agent.update_due() {
+            agent.install(&r);
+        }
         agent.run().await
     };
     Ok((student, run))
@@ -304,6 +338,9 @@ impl Agent {
         let mut backoff = Duration::from_secs(1);
         loop {
             let deadline = self.deadline();
+            if let Some(r) = self.update_due() {
+                self.install(&r);
+            }
             let attempt = tokio::select! {
                 r = self.connect() => r,
                 _ = sleep_until(deadline) => { self.leave_session(); continue; }
@@ -392,7 +429,19 @@ impl Agent {
         for m in resume {
             send(&mut sink, &m).await?;
         }
+        self.updater.lock().unwrap().set_connected(now_ms());
         loop {
+            // Hors séance, une version prête s'installe ; la console
+            // l'apprend avant que le poste ne redémarre (MAJ-4).
+            if let Some(r) = self.update_due() {
+                // Ce qui attend part d'abord, dans l'ordre.
+                while let Ok(m) = self.peda_rx.try_recv() {
+                    send(&mut sink, &m).await?;
+                }
+                send(&mut sink, &AgentMsg::Updating { version: r.version.clone(), state: UpdateState::Installing }).await?;
+                let _ = sink.flush().await;
+                self.install(&r);
+            }
             let deadline = self.deadline();
             tokio::select! {
                 next = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => {
@@ -406,10 +455,13 @@ impl Agent {
                         WsMessage::Text(t) => t,
                         WsMessage::Binary(b) => {
                             match decode_agent_frame(&b) {
-                                // Morceau d'un fichier distribué (DISTRIB-4).
+                                // Morceau d'une mise à jour, ou d'un fichier
+                                // distribué (DISTRIB-4).
                                 Some((BinKind::Chunk, payload)) => {
                                     if let Some((file, offset, data)) = decode_chunk(payload) {
-                                        self.peda.lock().unwrap().chunk(file, offset, data, now_ms());
+                                        if !self.updater.lock().unwrap().chunk(file, offset, data, now_ms()) {
+                                            self.peda.lock().unwrap().chunk(file, offset, data, now_ms());
+                                        }
                                     }
                                 }
                                 // Image de la diffusion reçue (DIFF-2).
@@ -424,12 +476,12 @@ impl Agent {
                         }
                         _ => continue,
                     };
-                    let Ok(ToAgent::Command { id, cmd, .. }) = serde_json::from_str::<ToAgent>(t.as_str()) else {
+                    let Ok(ToAgent::Command { id, cmd, rights, .. }) = serde_json::from_str::<ToAgent>(t.as_str()) else {
                         log::debug!("message illisible : {t}");
                         continue;
                     };
                     let before = self.status();
-                    match self.handle(id, cmd) {
+                    match self.handle(id, cmd, &rights) {
                         Reply::Msg(m) => send(&mut sink, &m).await?,
                         Reply::Chunk(c) => sink.send(WsMessage::Binary(encode_agent_frame(BinKind::Chunk, &c).into())).await?,
                     }
@@ -487,9 +539,14 @@ impl Agent {
         self.session.as_ref().is_some_and(|s| s.info.id == session)
     }
 
-    /// Exécute une commande ; rend la réponse, en général l'acquittement
-    /// (RETOUR-1).
-    fn handle(&mut self, id: u64, cmd: Command) -> Reply {
+    /// Exécute une commande, si la console détient le rôle qu'elle demande
+    /// (CONF-3) ; rend la réponse, en général l'acquittement (RETOUR-1).
+    fn handle(&mut self, id: u64, cmd: Command, rights: &[Right]) -> Reply {
+        let needed = cmd.right();
+        if !rights.contains(&needed) {
+            log::warn!("commande refusée : la console n'a pas le rôle {}", needed.label());
+            return Reply::Msg(AgentMsg::Ack { id, ok: false, detail: Some(format!("la console n'a pas le rôle {}", needed.label())) });
+        }
         let (ok, detail) = match cmd {
             Command::ListApps => return Reply::Msg(AgentMsg::Apps { id, apps: self.restrictor.lock().unwrap().list_apps() }),
             Command::Fetch { file, offset, len } => match self.peda.lock().unwrap().rendu_chunk(&file, offset, len, now_ms()) {
@@ -578,12 +635,38 @@ impl Agent {
             Command::Tp { .. } | Command::Files { .. } | Command::Poll { .. } | Command::Message { .. } | Command::Chat { .. } | Command::Help { .. } | Command::Cast { .. } => {
                 (false, Some("hors séance".into()))
             }
+            Command::Update { update } => match self.updater.lock().unwrap().offer(update, now_ms()) {
+                Ok(()) => (true, None),
+                Err(e) => (false, Some(e)),
+            },
             // Un rendu reçu après la séance est accusé quand même (RENDU-3).
             Command::Receipt { rendu, error } => {
                 self.peda.lock().unwrap().receipt(&rendu, error, now_ms());
                 (true, None)
             }
             Command::ListApps | Command::Fetch { .. } => unreachable!("traitée par handle"),
+        }
+    }
+
+    /// Version prête à installer, si le poste n'est dans aucune séance
+    /// (MAJ-4).
+    fn update_due(&self) -> Option<Ready> {
+        if self.session.is_some() {
+            return None;
+        }
+        self.updater.lock().unwrap().ready().cloned()
+    }
+
+    /// Installe la version prête et relance l'agent ; en cas d'échec, la
+    /// version est oubliée et la console en est prévenue.
+    fn install(&mut self, r: &Ready) {
+        log::info!("installation de la version {}", r.version);
+        match (self.setup.installer)(&r.path) {
+            Ok(()) => self.updater.lock().unwrap().installed(),
+            Err(e) => {
+                log::error!("mise à jour {} impossible à installer : {e:#}", r.version);
+                self.updater.lock().unwrap().failed(format!("{e:#}"));
+            }
         }
     }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Barre du haut : espaces Préparer et Séance (ESPACE-1), salle choisie
+  // Barre du haut : espaces Préparer, Séance et Administrer (ESPACE-1), salle choisie
   // (SALLE-1) et conduite de la séance : ouvrir, prolonger, clôturer
   // (SEANCE-1, SEANCE-3, SEANCE-5).
   import Icon from '$shared/Icon.svelte';
@@ -11,6 +11,9 @@
   const view = $derived(ui.view!);
   const session = $derived(view.session);
   const overdue = $derived(session !== null && ui.now >= session.end_ms);
+  // Administrer n'apparaît qu'avec le rôle technicien ou établissement
+  // (ESPACE-3).
+  const admin = $derived(view.setup?.rights.some((r) => r === 'technician' || r === 'establishment') ?? false);
 
   function chooseRoom(e: Event) {
     const v = (e.currentTarget as HTMLSelectElement).value;
@@ -41,6 +44,9 @@
   <nav class="seg" aria-label="Espaces">
     <button type="button" aria-pressed={ui.space === 'preparer'} onclick={() => (ui.space = 'preparer')}><Icon name="book" size={16} />Préparer</button>
     <button type="button" aria-pressed={ui.space === 'seance'} onclick={() => (ui.space = 'seance')}><Icon name="room" size={16} />Séance</button>
+    {#if admin}
+      <button type="button" aria-pressed={ui.space === 'administrer'} onclick={() => (ui.space = 'administrer')}><Icon name="gear" size={16} />Administrer</button>
+    {/if}
   </nav>
   <label class="room">
     <Icon name="room" />

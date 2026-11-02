@@ -1,6 +1,8 @@
 //! Salles, séance, restrictions et retours poste par poste (SPEC.md,
 //! chap. 1, 2, 9.5) ; la pédagogie (chap. 3) est dans [`peda`], la
-//! communication (chap. 4) dans [`comm`].
+//! communication (chap. 4) dans [`comm`], les mises à jour des postes
+//! (7.6) dans [`update`]. Les actions sensibles sont consignées au journal
+//! d'audit (AUDIT-1), que lit le rôle établissement.
 //!
 //! Le moteur est synchrone et ne connaît ni l'interface ni le réseau :
 //! il reçoit les messages du relais ([`Engine::handle`]), les gestes de
@@ -10,14 +12,17 @@
 
 mod comm;
 mod peda;
+mod update;
+
+pub use update::{load_packages, AgentUpdate, CONSOLE_VERSION};
 
 use crate::library::Library;
-use crate::store::{AppList, Archive, ExamState, JournalEntry, Lists, Pos, Profile, Room, Session, SessionRestrictions, SiteList, Station, Store};
+use crate::store::{AppList, Archive, ExamState, JournalEntry, Lists, Pos, Profile, Room, Session, SessionRestrictions, SiteList, Station, Store, UpdatePolicy};
 use crate::view::*;
 use crate::*;
 use anyhow::{anyhow, bail, ensure, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use surveo_identity::{new_member_id, random_id, Establishment, Identity, Package, Role, Trust};
+use surveo_identity::{new_member_id, random_id, Establishment, Identity, Role, Trust};
 use surveo_protocol::*;
 
 /// Envoi des commandes vers les postes, par le relais.
@@ -153,10 +158,24 @@ pub struct Engine {
     help_sent: HashMap<MemberId, (String, Option<u32>)>,
     link: Option<Box<dyn Link>>,
     next_id: u64,
+    /// Agents livrés avec la console, et ceux écartés (MAJ-1).
+    packages: Vec<AgentUpdate>,
+    package_problems: Vec<String>,
+    policy: UpdatePolicy,
+    /// Mise à jour de chaque poste, sur sa connexion actuelle.
+    tracks: HashMap<MemberId, update::Track>,
+    /// Commandes de mise à jour en attente de réponse : commande → poste.
+    update_ids: HashMap<u64, MemberId>,
+    /// Dernières entrées du journal d'audit, la plus récente d'abord.
+    audit: VecDeque<JournalEntry>,
     /// État du relais intégré, tenu par l'application.
     pub relay: RelayView,
     notices: Vec<Notice>,
 }
+
+/// Entrées du journal d'audit gardées pour l'affichage ; l'export les
+/// reprend toutes (AUDITC-3).
+const AUDIT_SHOWN: usize = 300;
 
 fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n > 1 { "s" } else { "" })
@@ -200,7 +219,16 @@ fn sites_text(sites: &[String]) -> String {
 impl Engine {
     pub fn new(store: Store, now: u64) -> Result<Self> {
         let etab = store.establishment().map(|f| Establishment::from_file(&f)).transpose()?;
-        let profile = store.profile();
+        let mut profile = store.profile();
+        // Une console d'avant les rôles, qui a créé l'établissement, reçoit
+        // les trois (CONF-1).
+        if let (Some(etab), Some(p)) = (&etab, profile.as_mut()) {
+            if p.console.credential.cert.rights.is_empty() {
+                let renewed = etab.recertify_console(&Identity::from_file(&p.console)?, &Right::ALL);
+                p.console = renewed.to_file();
+                store.save_profile(p)?;
+            }
+        }
         let rooms = store.rooms();
         // Une séance dont l'échéance est passée pendant que la console était
         // fermée est terminée : les postes l'ont quittée d'eux-mêmes.
@@ -212,6 +240,8 @@ impl Engine {
         let lists = store.lists();
         let library = store.library();
         let archive = store.archive();
+        let policy = store.update_policy();
+        let audit = store.journal().into_iter().rev().take(AUDIT_SHOWN).collect();
         let e = Self {
             store,
             etab,
@@ -238,6 +268,12 @@ impl Engine {
             help_sent: HashMap::new(),
             link: None,
             next_id: 1,
+            packages: vec![],
+            package_problems: vec![],
+            policy,
+            tracks: HashMap::new(),
+            update_ids: HashMap::new(),
+            audit,
             relay: RelayView::default(),
             notices: Vec::new(),
         };
@@ -260,21 +296,67 @@ impl Engine {
         let etab = Establishment::create(etab_name);
         let profile = Profile {
             teacher: teacher.into(),
-            console: etab.issue(&new_member_id("console"), Role::Console).to_file(),
+            console: etab.issue_console(&new_member_id("console"), &Right::ALL).to_file(),
             relay: etab.issue(&new_member_id("relais"), Role::Relay).to_file(),
         };
         self.store.save_establishment(&etab.to_file())?;
         self.store.save_profile(&profile)?;
         self.etab = Some(etab);
         self.profile = Some(profile);
+        self.audit("Établissement créé", etab_name, now_ms());
         Ok(())
     }
 
-    /// Identités du relais intégré et de la console, et confiance commune.
-    pub fn relay_identity(&self) -> Option<(Identity, Trust, MemberId)> {
+    /// Identités du relais intégré et de la console, confiance commune, et
+    /// rôles de la console, que le relais joint à ses commandes (CONF-3).
+    pub fn relay_identity(&self) -> Option<(Identity, Trust, MemberId, Vec<Right>)> {
         let (etab, p) = (self.etab.as_ref()?, self.profile.as_ref()?);
         let relay = Identity::from_file(&p.relay).ok()?;
-        Some((relay, etab.trust(), p.console.credential.cert.member.clone()))
+        let cert = &p.console.credential.cert;
+        Some((relay, etab.trust(), cert.member.clone(), cert.rights.clone()))
+    }
+
+    /// Rôles de cette console (ROLE-1) : elle n'expose que leurs fonctions
+    /// (ROLE-3).
+    pub fn rights(&self) -> &[Right] {
+        self.profile.as_ref().map(|p| p.console.credential.cert.rights.as_slice()).unwrap_or(&[])
+    }
+
+    fn need(&self, right: Right) -> Result<()> {
+        ensure!(self.rights().contains(&right), "Cette console n'a pas le rôle {}.", right.label());
+        Ok(())
+    }
+
+    /// Consigne une action au journal d'audit (AUDIT-1, AUDIT-2) : qui,
+    /// quoi, quand, sur quoi, et la séance en cours s'il y en a une.
+    fn audit(&mut self, action: &str, target: &str, now: u64) {
+        let teacher = self.profile.as_ref().map(|p| p.teacher.clone()).unwrap_or_default();
+        let (room, session) = match &self.session {
+            Some(s) => (self.room_name(&s.room), s.id.clone()),
+            None => (String::new(), String::new()),
+        };
+        let e = JournalEntry { at_ms: now, teacher, room, session, target: target.into(), action: action.into() };
+        if let Err(err) = self.store.append_journal(&e) {
+            log::error!("journal d'audit impossible à écrire : {err:#}");
+        }
+        self.audit.push_front(e);
+        self.audit.truncate(AUDIT_SHOWN);
+    }
+
+    /// Tout le journal d'audit, en CSV pour un tableur (AUDITC-3).
+    pub fn audit_csv(&self) -> Result<String> {
+        use chrono::TimeZone;
+        self.need(Right::Establishment)?;
+        let cell = |v: &str| if v.contains([';', '"', '\n']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.to_string() };
+        let mut out = String::from("Date;Heure;Qui;Action;Sur;Salle de la séance\n");
+        for j in self.store.journal() {
+            let t = chrono::Local.timestamp_millis_opt(j.at_ms as i64).single();
+            let (date, time) = t.map(|t| (t.format("%Y-%m-%d").to_string(), t.format("%H:%M:%S").to_string())).unwrap_or_default();
+            let row = [date, time, cell(&j.teacher), cell(&j.action), cell(&j.target), cell(&j.room)];
+            out += &row.join(";");
+            out.push('\n');
+        }
+        Ok(out)
     }
 
     pub fn attach(&mut self, link: Box<dyn Link>) {
@@ -324,6 +406,8 @@ impl Engine {
                 self.online.remove(&member);
                 self.apps.remove(&member);
                 self.help_sent.remove(&member);
+                self.tracks.remove(&member);
+                self.update_ids.retain(|_, m| *m != member);
                 // Sans droits d'administration, un agent arrêté ne restreint
                 // plus rien : la console le signale (MODE-5).
                 let restricted = self.session.as_ref().is_some_and(|s| s.members.contains(&member) && Self::restrictions_for(&s.restrictions, &member, now) != Restrictions::default());
@@ -331,6 +415,7 @@ impl Engine {
                     self.alert(now, &member, true);
                 }
             }
+            ToConsole::FromAgent { from, msg: AgentMsg::Ack { id, ok, detail } } if self.update_acked(&from, id, ok, detail.as_deref(), now) => {}
             ToConsole::FromAgent { from, msg: AgentMsg::Ack { id, ok, detail } } => {
                 if !ok {
                     self.fetch_refused(&from, id, detail.as_deref());
@@ -355,7 +440,12 @@ impl Engine {
             ToConsole::FromAgent { from, msg: AgentMsg::Apps { apps, .. } } => {
                 self.apps.insert(from, apps);
             }
-            ToConsole::FromAgent { from, msg: AgentMsg::Fetch { file, offset, len } } => self.serve_fetch(&from, &file, offset, len),
+            ToConsole::FromAgent { from, msg: AgentMsg::Fetch { file, offset, len } } => {
+                if !self.update_fetch(&from, &file, offset, len) {
+                    self.serve_fetch(&from, &file, offset, len);
+                }
+            }
+            ToConsole::FromAgent { from, msg: AgentMsg::Updating { version, state } } => self.agent_updating(&from, &version, state, now),
             ToConsole::FromAgent { from, msg: AgentMsg::Submit { rendu } } => self.offer_rendu(&from, rendu, now),
             ToConsole::FromAgent { from, msg: AgentMsg::Answer { poll, choices } } => self.answer_poll(&from, &poll, choices, now),
             ToConsole::FromAgent { from, msg: AgentMsg::Say { session, id, text } } => self.student_says(&from, &session, id, text, now),
@@ -381,7 +471,7 @@ impl Engine {
                 Some(_) => {}
                 None => {
                     let number = room.stations.iter().map(|s| s.number).max().unwrap_or(0) + 1;
-                    room.stations.push(Station { member: a.member.clone(), number, label: a.info.label.clone(), pos: None });
+                    room.stations.push(Station { member: a.member.clone(), number, label: a.info.label.clone(), pos: None, version: None });
                     changed = true;
                 }
             }
@@ -389,8 +479,11 @@ impl Engine {
                 self.save_rooms();
             }
         }
+        self.station_version(&a.member, &a.info.version, now);
         let member = a.member.clone();
-        let in_room = self.session.as_ref().is_some_and(|s| a.room.as_ref() == Some(&s.room));
+        // Un poste d'une version plus ancienne ne rejoint pas la séance : il
+        // n'est là que pour sa mise à jour (MAJ-6).
+        let in_room = !a.outdated() && self.session.as_ref().is_some_and(|s| a.room.as_ref() == Some(&s.room));
         // Retour d'un poste qui avait perdu la connexion pendant la séance.
         if let Some(e) = self.alerts.iter_mut().find(|e| e.member == member && e.lost == Some(None)) {
             e.lost = Some(Some(now));
@@ -418,6 +511,7 @@ impl Engine {
 
     fn agent_status(&mut self, from: &str, session: Option<SessionId>, screen: ScreenState, web: WebState, now: u64) {
         let Some(o) = self.online.get_mut(from) else { return };
+        let session = if o.presence.outdated() { None } else { session };
         o.session = session.clone();
         o.screen = screen;
         let escaped = web == WebState::Escaped && o.web != WebState::Escaped;
@@ -573,6 +667,8 @@ impl Engine {
         self.comm_clear();
         self.save_session();
         self.archive_session(now);
+        let name = self.room_name(&room);
+        self.audit("Séance ouverte", &name, now);
         self.send_session(Target::Room(room), now);
         Ok(())
     }
@@ -633,6 +729,8 @@ impl Engine {
         if auto {
             self.notice("La séance s'est terminée d'elle-même", Some("L'heure de fin prévue et sa marge sont passées.".into()), false);
         }
+        let name = self.room_name(&s.room);
+        self.audit(if auto { "Séance terminée d'elle-même" } else { "Séance clôturée" }, &name, now);
         // Les fichiers distribués ne servent plus ; les rendus en route
         // continuent d'arriver (RENDU-3). Conversations, demandes d'aide et
         // diffusion disparaissent avec la séance (CHAT-6, DIFF-5).
@@ -696,7 +794,7 @@ impl Engine {
             return members.to_vec();
         }
         let mut all: BTreeSet<MemberId> = s.members.clone();
-        all.extend(self.online.iter().filter(|(_, o)| o.presence.room.as_ref() == Some(&s.room)).map(|(m, _)| m.clone()));
+        all.extend(self.online.iter().filter(|(_, o)| o.presence.room.as_ref() == Some(&s.room) && !o.presence.outdated()).map(|(m, _)| m.clone()));
         all.into_iter().collect()
     }
 
@@ -745,17 +843,17 @@ impl Engine {
         }
     }
 
+    /// Consigne une restriction (MAIT-4).
     fn journal(&mut self, action: &str, members: &[MemberId], now: u64) {
-        let Some(s) = &self.session else { return };
+        if self.session.is_none() {
+            return;
+        }
         let target = if members.is_empty() {
             "toute la salle".to_string()
         } else {
             members.iter().map(|m| self.station_name(m)).collect::<Vec<_>>().join(", ")
         };
-        let e = JournalEntry { at_ms: now, teacher: s.teacher.clone(), room: self.room_name(&s.room), session: s.id.clone(), target, action: action.into() };
-        if let Err(err) = self.store.append_journal(&e) {
-            log::error!("journal des restrictions impossible à écrire : {err:#}");
-        }
+        self.audit(action, &target, now);
     }
 
     /// Met en pause l'écran des postes, avec un message, ou la lève
@@ -947,6 +1045,7 @@ impl Engine {
         }
         changed |= self.poll_tick(now);
         self.rendus_tick(now);
+        self.offer_updates(now);
         let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|p| now >= p.deadline_ms || p.ids.values().all(|m| p.acked.contains(m) || p.refused.iter().any(|(r, _)| r == m)));
@@ -1017,8 +1116,14 @@ impl Engine {
     }
 
     /// Paquet de rattachement d'une salle (INST-3), avec les adresses
-    /// actuelles du relais intégré.
-    pub fn package(&self, room_id: &str) -> Result<Package> {
+    /// actuelles du relais intégré ; son export est consigné (ROLE-5).
+    pub fn export_package(&mut self, room_id: &str, now: u64) -> Result<surveo_identity::Package> {
+        let p = self.package(room_id)?;
+        self.audit("Paquet d'installation enregistré", &p.room_name, now);
+        Ok(p)
+    }
+
+    pub fn package(&self, room_id: &str) -> Result<surveo_identity::Package> {
         let etab = self.etab.as_ref().ok_or_else(|| anyhow!("Console non configurée."))?;
         let room = self.rooms.iter().find(|r| r.id == room_id).ok_or_else(|| anyhow!("Salle inconnue."))?;
         let relays = if self.relay.running {
@@ -1037,7 +1142,12 @@ impl Engine {
 
     pub fn view(&self) -> ConsoleView {
         let setup = match (&self.etab, &self.profile) {
-            (Some(e), Some(p)) => Some(SetupView { etab_name: e.public.name.clone(), teacher: p.teacher.clone() }),
+            (Some(e), Some(p)) => Some(SetupView {
+                etab_name: e.public.name.clone(),
+                teacher: p.teacher.clone(),
+                rights: p.console.credential.cert.rights.clone(),
+                version: CONSOLE_VERSION.into(),
+            }),
             _ => None,
         };
         let session_id = self.session.as_ref().map(|s| s.id.clone());
@@ -1051,6 +1161,7 @@ impl Engine {
                 .iter()
                 .map(|s| {
                     let o = self.online.get(&s.member);
+                    let update = self.station_update(&s.member);
                     let state = match o {
                         None => StationState::Off,
                         Some(o) if o.session.is_some() && o.session == session_id => StationState::InSession,
@@ -1079,6 +1190,10 @@ impl Engine {
                         help: self.station_help(&s.member),
                         unread: self.unread.get(&s.member).copied().unwrap_or(0),
                         sharing: self.session.as_ref().and_then(|x| x.cast.as_ref()).is_some_and(|c| c.source.as_deref() == Some(s.member.as_str())),
+                        version: o.map(|o| o.presence.info.version.clone()).or_else(|| s.version.clone()),
+                        outdated: o.is_some_and(|o| o.presence.outdated()),
+                        update: update.as_ref().map(|u| u.0.clone()),
+                        update_warning: update.is_some_and(|u| u.1),
                     }
                 })
                 .collect(),
@@ -1155,6 +1270,13 @@ impl Engine {
                 margin_ms: MARGIN_MS,
                 extend_step_ms: EXTEND_STEP_MS,
             },
+            updates: self.rights().contains(&Right::Technician).then(|| self.updates_view()),
+            audit: self.rights().contains(&Right::Establishment).then(|| {
+                self.audit
+                    .iter()
+                    .map(|j| AuditView { at_ms: j.at_ms, who: j.teacher.clone(), action: j.action.clone(), target: j.target.clone(), room: j.room.clone() })
+                    .collect()
+            }),
         }
     }
 }
@@ -1202,7 +1324,15 @@ mod tests {
         AgentPresence {
             member: member.into(),
             room: e.room.clone(),
-            info: AgentInfo { label: format!("PC-{member}"), os: "Linux".into(), version: "0".into(), kind: PosteKind::Salle, mode: DeployMode::SansAdmin },
+            info: AgentInfo {
+                label: format!("PC-{member}"),
+                os: "Linux".into(),
+                version: "0".into(),
+                kind: PosteKind::Salle,
+                mode: DeployMode::SansAdmin,
+                platform: "linux-x86_64".into(),
+            },
+            protocol: PROTOCOL_VERSION,
         }
     }
 
@@ -1404,9 +1534,10 @@ mod tests {
         assert!(e.view().room.unwrap().stations.iter().all(|s| s.pause.is_some()));
         assert!(e.undo(n.undo.unwrap(), T0).is_err(), "une seule annulation");
 
-        // Chaque restriction est consignée (MAIT-4).
+        // Chaque restriction est consignée (MAIT-4), après la création de
+        // l'établissement et l'ouverture de la séance.
         let journal = std::fs::read_to_string(dir.join("journal.jsonl")).unwrap();
-        assert_eq!(journal.lines().count(), 3);
+        assert_eq!(journal.lines().count(), 5);
         assert!(journal.contains(r#""target":"poste 02","action":"Écran repris""#), "{journal}");
     }
 
@@ -1475,6 +1606,47 @@ mod tests {
         let a = &e.view().alerts[0];
         assert_eq!((a.until_ms, e.view().alerts.len()), (Some(T0 + 60_000), 2));
         assert!(a.text.contains("puis revenu"));
+    }
+
+    #[test]
+    fn the_founding_console_holds_the_three_roles() {
+        let (e, _, dir) = engine();
+        assert_eq!(e.rights(), &Right::ALL);
+        let (_, trust, _, rights) = e.relay_identity().unwrap();
+        let p = e.store.profile().unwrap();
+        assert_eq!(Identity::from_file(&p.console).unwrap().credential.verify(&trust).unwrap().rights, rights);
+
+        // Une console d'avant les rôles les reçoit à son redémarrage, sous
+        // la même identité.
+        let etab = Establishment::from_file(&e.store.establishment().unwrap()).unwrap();
+        let mut old = p.clone();
+        old.console = etab.issue("console-ancienne", Role::Console).to_file();
+        e.store.save_profile(&old).unwrap();
+        let again = Engine::new(Store::new(dir), T0).unwrap();
+        assert_eq!(again.rights(), &Right::ALL);
+        assert_eq!(again.relay_identity().unwrap().2, "console-ancienne");
+        let v = again.view();
+        assert_eq!(v.setup.unwrap().rights, Right::ALL.to_vec());
+        assert!(v.updates.is_some() && v.audit.is_some(), "technicien et établissement");
+    }
+
+    #[test]
+    fn the_audit_journal_says_who_did_what_and_exports() {
+        let (mut e, _, _) = engine();
+        in_session(&mut e, &["a"]);
+        e.set_web(&["a".into()], Some(WebPolicy::All), T0 + 1000).unwrap();
+        e.export_package(&e.room.clone().unwrap(), T0 + 2000).unwrap();
+        let audit = e.view().audit.unwrap();
+        let actions: Vec<(&str, &str, &str)> = audit.iter().map(|a| (a.action.as_str(), a.target.as_str(), a.who.as_str())).collect();
+        assert_eq!(actions[..3], [
+            ("Paquet d'installation enregistré", "B204", "M. Durand"),
+            ("Filtrage web : tout bloquer", "poste 01", "M. Durand"),
+            ("Séance ouverte", "B204", "M. Durand"),
+        ]);
+        assert_eq!(audit[1].room, "B204");
+        let csv = e.audit_csv().unwrap();
+        assert!(csv.starts_with("Date;Heure;Qui;Action;Sur;Salle de la séance\n"), "{csv}");
+        assert!(csv.contains(";M. Durand;Filtrage web : tout bloquer;poste 01;B204\n"), "{csv}");
     }
 
     #[test]

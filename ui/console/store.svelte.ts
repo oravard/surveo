@@ -21,9 +21,9 @@ export type DialogKind = 'open' | 'close' | 'room-new' | 'room-edit' | 'package'
 /** Fenêtre d'action ouverte au-dessus de la barre d'actions. */
 export type PopKind = 'pause' | 'more' | 'web' | 'apps' | 'open-apps' | 'exam' | 'tp' | 'file' | 'poll' | 'msg' | null;
 
-/** Espace de la console (SPEC.md, ESPACE-1) : Administrer viendra avec le
- * chapitre 6. */
-export type Space = 'seance' | 'preparer';
+/** Espace de la console (SPEC.md, ESPACE-1) ; Administrer n'apparaît
+ * qu'avec le rôle technicien ou établissement (ESPACE-3). */
+export type Space = 'seance' | 'preparer' | 'administrer';
 
 export const ui = $state({
   view: null as ConsoleView | null,

@@ -12,8 +12,9 @@ quand il le faut.
 > clôture, retour des postes à leur état d'origine), la maîtrise de la
 > classe (écran en pause, filtrage web, applications interdites, mode
 > examen), la pédagogie (modèles de TP, suivi des étapes, rendus,
-> distribution de fichiers, sondages) et la communication (messages,
-> conversation, demande d'aide, diffusion d'écran).
+> distribution de fichiers, sondages), la communication (messages,
+> conversation, demande d'aide, diffusion d'écran) et les mises à jour
+> des postes par la console, signées par le projet.
 
 ## Principes
 
@@ -48,8 +49,14 @@ scripts/build.sh --linux-seul
 ```
 
 Chaque archive contient l'agent, la console (avec son relais intégré) et
-une notice d'essai. Les tests : `cargo test` (après une première
-construction des interfaces, `cd ui && npm ci && npm run build`).
+une notice d'essai, ainsi que, dans `mises-a-jour/`, l'agent de cette
+version pour chaque système, signé par la clé du projet : la console le
+propose aux postes plus anciens. La clé du projet se crée une fois
+(`surveo-signer cle ~/.config/surveo/cle-projet.json`), se garde hors du
+dépôt, et sa partie publique est inscrite dans
+`crates/surveo-identity/src/release.rs`. Les tests : `cargo test` (après
+une première construction des interfaces,
+`cd ui && npm ci && npm run build`).
 
 ## Documentation
 

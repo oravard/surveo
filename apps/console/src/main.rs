@@ -1,10 +1,12 @@
 //! Console Surveo de l'enseignant (SPEC.md, chap. 1 à 4 et 9), avec le
 //! relais intégré (RELAIS-1 : relais dans la classe, sans aucun serveur).
 //!
-//! Usage : surveo-console [--dossier DOSSIER]
+//! Usage : surveo-console [--dossier DOSSIER] [--mises-a-jour DOSSIER]
 //!
 //! Les rendus sont rangés dans Documents/Surveo/Rendus, ou dans
-//! DOSSIER/rendus avec `--dossier` (RENDU-6).
+//! DOSSIER/rendus avec `--dossier` (RENDU-6). Les agents que la console
+//! livre aux postes (MAJ-1) sont dans le dossier `mises-a-jour` à côté
+//! d'elle, ou dans celui que désigne `--mises-a-jour`.
 //!
 //! L'interface (ui/console) reçoit l'état complet par l'événement `state`
 //! à chaque changement, les miniatures par `thumb` et les retours
@@ -18,7 +20,7 @@ use base64::Engine as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use surveo_console::engine::Engine;
+use surveo_console::engine::{load_packages, Engine, CONSOLE_VERSION};
 use surveo_console::library::{Attachment, Model, PollModel};
 use surveo_console::store::{Pos, Store, Zone};
 use surveo_console::view::{ConsoleView, RelayView, Thumb};
@@ -466,8 +468,29 @@ fn open_rendus(app: tauri::AppHandle, member: Option<MemberId>) -> Res<()> {
 /// l'emplacement choisi par l'enseignant.
 #[tauri::command]
 fn export_package(app: tauri::AppHandle, room_id: String, path: String) -> Res<()> {
-    let package = app.state::<Shared>().engine.lock().unwrap().package(&room_id).map_err(|e| format!("{e:#}"))?;
+    let package = act_with(&app, |e, now| e.export_package(&room_id, now))?;
     save_json(&PathBuf::from(path), &package, true).map_err(|e| format!("{e:#}"))
+}
+
+// --- Administrer (SPEC.md, ESPACE-1, 7.6, 6.7) --------------------------
+
+/// Mises à jour des postes automatiques, ou versions figées (MAJ-5).
+#[tauri::command]
+fn set_update_auto(app: tauri::AppHandle, auto: bool) -> Res<()> {
+    act(&app, |e, now| e.set_update_auto(auto, now))
+}
+
+/// Versions figées : installer la version de la console sur les postes.
+#[tauri::command]
+fn approve_update(app: tauri::AppHandle) -> Res<()> {
+    act(&app, |e, now| e.approve_update(now))
+}
+
+/// Export du journal d'audit, en CSV (AUDITC-3).
+#[tauri::command]
+fn export_audit(app: tauri::AppHandle, path: String) -> Res<()> {
+    let csv = app.state::<Shared>().engine.lock().unwrap().audit_csv().map_err(|e| format!("{e:#}"))?;
+    std::fs::write(&path, csv).map_err(|e| format!("Enregistrement impossible : {e}"))
 }
 
 /// Nom de fichier proposé pour le paquet d'une salle.
@@ -479,11 +502,11 @@ fn package_file_name() -> &'static str {
 /// Démarre le relais intégré et y attache la console.
 fn start_relay(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let Some((identity, trust, console)) = app.state::<Shared>().engine.lock().unwrap().relay_identity() else { return };
+        let Some((identity, trust, console, rights)) = app.state::<Shared>().engine.lock().unwrap().relay_identity() else { return };
         let cfg = RelayConfig { identity, trust, port: RELAY_PORT, discovery: Some(DISCOVERY_PORT) };
         match Relay::start(cfg).await {
             Ok(relay) => {
-                let local = relay.attach_console(&console);
+                let local = relay.attach_console(&console, &rights);
                 {
                     let shared = app.state::<Shared>();
                     let mut e = shared.engine.lock().unwrap();
@@ -557,13 +580,23 @@ fn main() {
     };
     let dir = store.dir.clone();
     let token_file = dir.join("jeton-capture.txt");
-    let engine = match Engine::new(store, now_ms()) {
+    let mut engine = match Engine::new(store, now_ms()) {
         Ok(e) => e,
         Err(e) => {
             eprintln!("Données de la console illisibles ({}) : {e:#}", dir.display());
             std::process::exit(1);
         }
     };
+    // Agents livrés avec la console, vérifiés avant d'être proposés aux
+    // postes (MAJ-1, MAJ-2).
+    let updates = arg("--mises-a-jour").map(PathBuf::from).or_else(|| {
+        std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("mises-a-jour")))
+    });
+    if let Some(dir) = updates {
+        let (packages, problems) = load_packages(&dir, &surveo_identity::release::project_key(), CONSOLE_VERSION);
+        log::info!("{} version(s) de l'agent livrée(s) avec la console ({})", packages.len(), dir.display());
+        engine.set_packages(packages, problems);
+    }
     let set_up = engine.is_set_up();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -656,7 +689,10 @@ fn main() {
             set_cast_zone,
             open_rendus,
             export_package,
-            package_file_name
+            package_file_name,
+            set_update_auto,
+            approve_update,
+            export_audit
         ])
         .run(tauri::generate_context!())
         .expect("échec du lancement de la console");

@@ -13,6 +13,10 @@
 //! redemande celui qui se perd (IMPL.md, 3.1). Une image de diffusion
 //! arrive de la console une seule fois, avec la liste des postes visés
 //! (IMPL.md, 4.1).
+//!
+//! Chaque commande remise à un poste porte les rôles de la console
+//! émettrice, lus dans son certificat (CONF-3). Un poste d'une version
+//! plus ancienne du protocole ne reçoit que sa mise à jour (MAJ-6).
 
 use anyhow::Result;
 use bytes::Bytes;
@@ -82,6 +86,15 @@ struct AgentPeer {
 struct Peer {
     conn: u64,
     out: Outbox,
+    /// Rôles d'une console, d'après son certificat (ROLE-1).
+    rights: Vec<Right>,
+}
+
+/// Un poste d'une version plus ancienne ne reçoit que sa mise à jour :
+/// il ne comprendrait pas le reste, et ne doit rejoindre aucune séance
+/// (MAJ-6).
+fn deliverable(presence: &AgentPresence, cmd: &Command) -> bool {
+    !presence.outdated() || matches!(cmd, Command::Update { .. })
 }
 
 /// Ce qui attend d'être envoyé à un client.
@@ -184,11 +197,12 @@ impl Relay {
         self.inner.peers.lock().unwrap().agents.len()
     }
 
-    /// Attache une console embarquée (RELAIS-1, relais dans la classe).
-    /// Elle reçoit les mêmes trames qu'une console distante.
-    pub fn attach_console(&self, member: &str) -> LocalConsole {
+    /// Attache une console embarquée (RELAIS-1, relais dans la classe),
+    /// avec ses rôles. Elle reçoit les mêmes trames qu'une console
+    /// distante.
+    pub fn attach_console(&self, member: &str, rights: &[Right]) -> LocalConsole {
         let (out, rx) = new_outbox();
-        let conn = self.inner.register_console(member, out.clone());
+        let conn = self.inner.register_console(member, rights.to_vec(), out.clone());
         let (tx, frames) = mpsc::channel(CONTROL_QUEUE);
         let st = self.inner.clone();
         let member = member.to_string();
@@ -235,10 +249,10 @@ impl Inner {
         let role = a.peer.role;
         let conn = match role {
             Role::Agent => {
-                let presence = AgentPresence { member: member.clone(), room: a.peer.room.clone(), info: a.info.expect("poste décrit") };
+                let presence = AgentPresence { member: member.clone(), room: a.peer.room.clone(), info: a.info.expect("poste décrit"), protocol: a.protocol };
                 self.register_agent(presence, out.clone())
             }
-            _ => self.register_console(&member, out.clone()),
+            _ => self.register_console(&member, a.peer.rights.clone(), out.clone()),
         };
         let closed = out.closed.clone();
         let writer = tokio::spawn(pump(rx, out, Dest::Ws(sink)));
@@ -283,7 +297,7 @@ impl Inner {
         let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
         let member = presence.member.clone();
         let notice = ToConsole::Online { agent: presence.clone() };
-        let old = self.peers.lock().unwrap().agents.insert(member.clone(), AgentPeer { presence, peer: Peer { conn, out } });
+        let old = self.peers.lock().unwrap().agents.insert(member.clone(), AgentPeer { presence, peer: Peer { conn, out, rights: vec![] } });
         // Un poste qui se reconnecte remplace son ancienne connexion.
         if let Some(old) = old {
             old.peer.out.closed.cancel();
@@ -309,12 +323,12 @@ impl Inner {
         }
     }
 
-    fn register_console(&self, member: &str, out: Outbox) -> u64 {
+    fn register_console(&self, member: &str, rights: Vec<Right>, out: Outbox) -> u64 {
         let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
         let mut p = self.peers.lock().unwrap();
         let roster = ToConsole::Roster { agents: p.agents.values().map(|a| a.presence.clone()).collect() };
         let _ = out.control.try_send(Frame::Text(serde_json::to_string(&roster).unwrap()));
-        if let Some(old) = p.consoles.insert(member.to_string(), Peer { conn, out }) {
+        if let Some(old) = p.consoles.insert(member.to_string(), Peer { conn, out, rights }) {
             old.out.closed.cancel();
         }
         conn
@@ -338,9 +352,10 @@ impl Inner {
 
     fn from_console(&self, console: &str, m: &FromConsole) {
         let FromConsole::Send { id, to, cmd } = m;
-        let text = serde_json::to_string(&ToAgent::Command { from: console.to_string(), id: *id, cmd: cmd.clone() }).unwrap();
         let peers = self.peers.lock().unwrap();
-        let targets = peers.agents.values().filter(|a| match to {
+        let rights = peers.consoles.get(console).map(|c| c.rights.clone()).unwrap_or_default();
+        let text = serde_json::to_string(&ToAgent::Command { from: console.to_string(), rights, id: *id, cmd: cmd.clone() }).unwrap();
+        let targets = peers.agents.values().filter(|a| deliverable(&a.presence, cmd)).filter(|a| match to {
             Target::All => true,
             Target::Room(r) => a.presence.room.as_ref() == Some(r),
             Target::Members(ms) => ms.contains(&a.presence.member),
@@ -376,7 +391,7 @@ impl Inner {
             let out = Bytes::from(encode_agent_frame(BinKind::Cast, payload));
             let peers = self.peers.lock().unwrap();
             for m in members {
-                if let Some(a) = peers.agents.get(m) {
+                if let Some(a) = peers.agents.get(m).filter(|a| !a.presence.outdated()) {
                     a.peer.out.latest.put(BinKind::Cast, "", out.clone());
                 }
             }
@@ -389,6 +404,23 @@ impl Inner {
         if a.peer.out.control.try_send(Frame::Binary(out)).is_err() {
             log::warn!("poste {member} saturé : morceau de fichier perdu");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_station_receives_only_its_update() {
+        let info = AgentInfo { label: "PC".into(), os: "test".into(), version: "0.4.0".into(), kind: PosteKind::Salle, mode: DeployMode::SansAdmin, platform: String::new() };
+        let old = AgentPresence { member: "p".into(), room: None, info, protocol: PROTOCOL_VERSION - 1 };
+        let file = FileOffer { id: "f".into(), name: "a".into(), size: 1, sha256: "x".into() };
+        let update = Command::Update { update: UpdateOffer { manifest: "{}".into(), sig: "s".into(), file } };
+        assert!(deliverable(&old, &update));
+        assert!(!deliverable(&old, &Command::Screens { on: true }));
+        let current = AgentPresence { protocol: PROTOCOL_VERSION, ..old };
+        assert!(deliverable(&current, &Command::Screens { on: true }));
     }
 }
 

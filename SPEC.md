@@ -1211,6 +1211,16 @@ nécessaire.
   agissent dans la limite de leurs rôles.
 - Journal d'audit des actions sensibles, lisible par le rôle
   établissement.
+- 2 novembre 2026, à la tranche 5 (IMPL.md, 6.2, 6.3) : les rôles sont
+  portés par le certificat de la console ; une console qui a créé
+  l'établissement détient les trois, y compris celle d'une version
+  précédente, à son premier démarrage. Le poste refuse une demande dont
+  la console n'a pas le rôle (CONF-3), avec le motif « la console n'a
+  pas le rôle … ». L'appairage, le retrait et plusieurs consoles sur une
+  séance viennent à la tranche 6 (choix de l'utilisateur : deux
+  tranches). Le journal d'audit consigne aussi l'ouverture et la clôture
+  des séances et l'enregistrement d'un paquet d'installation ; il
+  s'exporte en CSV (AUDITC-3).
 
 ### 6.10 Questions ouvertes
 
@@ -1363,7 +1373,26 @@ intervenir poste par poste.
   cours sur le poste : elle attend la fin de la séance ou le prochain
   démarrage, pour ne pas interrompre le travail.
 - **MAJ-5** — L'établissement peut retarder ou figer les versions, pour
-  rester maître de son parc.
+  rester maître de son parc. Deux réglages : **automatiques** (par
+  défaut), chaque poste plus ancien se met à jour dès qu'il est hors
+  séance ; **figées**, les postes gardent leur version jusqu'à ce que le
+  référent décide d'installer celle de la console, décision qui vaut
+  aussi pour les postes éteints, à leur retour.
+- **MAJ-6** — Un poste d'une version plus ancienne que la console se
+  connecte quand même, pour recevoir sa mise à jour. S'il est trop
+  ancien pour suivre la séance, il apparaît « à mettre à jour » et ne la
+  rejoint pas avant d'être à jour. Un poste trop ancien pour être mis à
+  jour par la console, ou plus récent qu'elle, est refusé avec ce qu'il
+  faut installer : « installer sur ce poste la même version que la
+  console », « installer la même version sur la console ».
+- **MAJ-7** — Les mises à jour des postes sont livrées avec la console :
+  installer une nouvelle version de la console suffit pour mettre à jour
+  toute la salle.
+- **MAJ-8** — La console montre, poste par poste, la version de l'agent
+  et où en est sa mise à jour (proposée, en téléchargement, prête pour la
+  fin de la séance, en installation, refusée ou échouée, avec le motif).
+  Les mises à jour proposées, refusées, échouées et installées, et les
+  changements de réglage, sont consignés au journal d'audit (AUDIT-1).
 
 ### 7.7 Démarrage et état propre
 
@@ -1397,6 +1426,11 @@ intervenir poste par poste.
    la fin de la séance.
 8. Après désinstallation, le poste ne porte plus aucune trace de Surveo
    et ses réglages sont ceux d'origine.
+9. L'enseignant installe une nouvelle version de la console seulement :
+   les postes allumés et hors séance se mettent à jour d'eux-mêmes et
+   redémarrent, sans être touchés ; un poste éteint le fait à son retour.
+10. Versions figées : aucun poste ne change de version tant que le
+    référent n'a pas décidé de la mise à jour.
 
 ### 7.9 Décisions
 
@@ -1436,6 +1470,20 @@ intervenir poste par poste.
   builds reproductibles aux empreintes publiées et la soumission des faux
   positifs. Vérification avec un vrai certificat à mener au jalon
   crédibilité (VISION.md §5).
+- 2 novembre 2026, à la tranche 5 (IMPL.md, 7.5), demande de
+  l'utilisateur après l'essai de la version 0.4 : ne plus recopier
+  chaque version sur les postes. MAJ-5 à MAJ-8 proposés et réalisés :
+  - les mises à jour sont signées par une **clé du projet**, distincte
+    de la clé d'établissement : elle ne sert qu'à signer les versions,
+    et sa partie publique est inscrite dans chaque programme ;
+  - la console livre l'agent de sa propre version, pour Windows et pour
+    Linux ; elle ne propose rien pendant une séance de la salle du
+    poste ;
+  - la version 0.5 est la première qui sait se mettre à jour : elle
+    s'installe à la main une dernière fois sur chaque poste ;
+  - la console ne se met pas encore à jour elle-même : cela viendra
+    avec les consoles jointes (tranche 6), où une console reçoit une
+    version d'une autre.
 
 ### 7.10 Questions ouvertes
 

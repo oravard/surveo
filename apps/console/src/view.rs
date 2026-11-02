@@ -5,7 +5,7 @@
 use crate::library::Library;
 use crate::store::{Lists, Pos, Zone};
 use serde::Serialize;
-use surveo_protocol::{DeployMode, OpenApp, PosteKind, ScreenState, ShareState, WebPolicy, WebState};
+use surveo_protocol::{DeployMode, OpenApp, PosteKind, Right, ScreenState, ShareState, WebPolicy, WebState};
 use ts_rs::TS;
 
 #[derive(Serialize, Clone, Debug, TS)]
@@ -32,6 +32,53 @@ pub struct ConsoleView {
     /// Dossier où sont rangés les rendus (RENDU-6).
     pub rendus_dir: String,
     pub limits: Limits,
+    /// Mises à jour des postes, pour le rôle technicien (MAJ-5, MAJ-8).
+    pub updates: Option<UpdatesView>,
+    /// Journal d'audit, la plus récente d'abord, pour le rôle
+    /// établissement (AUDIT-3).
+    pub audit: Option<Vec<AuditView>>,
+}
+
+/// Mises à jour des postes (SPEC.md, 7.6).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct UpdatesView {
+    pub console_version: String,
+    /// Agents livrés avec la console, un par système.
+    pub packages: Vec<PackageView>,
+    /// Ce qui a été écarté à leur vérification, et pourquoi.
+    pub problems: Vec<String>,
+    /// Automatiques ; sinon versions figées (MAJ-5).
+    pub auto: bool,
+    /// Versions figées : le référent a décidé d'installer celle de la
+    /// console.
+    pub approved: bool,
+    pub online: u32,
+    /// Postes allumés plus anciens que la console, et ceux dont la mise à
+    /// jour est en cours.
+    pub to_update: u32,
+    pub in_progress: u32,
+}
+
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct PackageView {
+    /// « Windows », « Linux ».
+    pub platform: String,
+    pub version: String,
+}
+
+/// Entrée du journal d'audit : qui, quoi, quand, sur quoi (AUDIT-2).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct AuditView {
+    #[ts(type = "number")]
+    pub at_ms: u64,
+    pub who: String,
+    pub action: String,
+    pub target: String,
+    /// Salle de la séance en cours, s'il y en avait une.
+    pub room: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
@@ -50,6 +97,10 @@ pub struct Alert {
 pub struct SetupView {
     pub etab_name: String,
     pub teacher: String,
+    /// Rôles de cette console (ROLE-1) : elle n'expose que leurs fonctions
+    /// (ROLE-3).
+    pub rights: Vec<Right>,
+    pub version: String,
 }
 
 #[derive(Serialize, Clone, Debug, Default, TS)]
@@ -131,6 +182,14 @@ pub struct StationView {
     pub unread: u32,
     /// L'écran du poste est diffusé à la classe (DIFF-3).
     pub sharing: bool,
+    /// Version de l'agent, connue depuis sa dernière connexion (MAJ-8).
+    pub version: Option<String>,
+    /// Poste d'une version trop ancienne pour la séance : il n'est là que
+    /// pour sa mise à jour (MAJ-6).
+    pub outdated: bool,
+    /// Où en est sa mise à jour, s'il en attend une, et si c'est un souci.
+    pub update: Option<String>,
+    pub update_warning: bool,
 }
 
 /// Demande d'aide en attente, dans l'ordre (AIDE-2).

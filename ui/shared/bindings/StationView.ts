@@ -55,4 +55,17 @@ unread: number,
 /**
  * L'écran du poste est diffusé à la classe (DIFF-3).
  */
-sharing: boolean, };
+sharing: boolean, 
+/**
+ * Version de l'agent, connue depuis sa dernière connexion (MAJ-8).
+ */
+version: string | null, 
+/**
+ * Poste d'une version trop ancienne pour la séance : il n'est là que
+ * pour sa mise à jour (MAJ-6).
+ */
+outdated: boolean, 
+/**
+ * Où en est sa mise à jour, s'il en attend une, et si c'est un souci.
+ */
+update: string | null, update_warning: boolean, };

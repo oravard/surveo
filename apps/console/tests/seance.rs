@@ -88,9 +88,9 @@ async fn minimal_session_from_station_to_console() {
     let mut engine = Engine::new(Store::new(tmp.join("console")), now_ms()).unwrap();
     engine.create_establishment("Lycée test", "Mme Martin").unwrap();
     let room = engine.create_room("B204", 6, 5).unwrap();
-    let (identity, trust, console) = engine.relay_identity().unwrap();
+    let (identity, trust, console, rights) = engine.relay_identity().unwrap();
     let relay = Relay::start(RelayConfig { identity, trust, port: 0, discovery: Some(DISCOVERY_PORT) }).await.unwrap();
-    let local = relay.attach_console(&console);
+    let local = relay.attach_console(&console, &rights);
     engine.attach(Box::new(local.sender.clone()));
     let engine = Arc::new(Mutex::new(engine));
     let thumbs = Arc::new(AtomicUsize::new(0));
@@ -349,6 +349,120 @@ async fn minimal_session_from_station_to_console() {
     let n = thumbs.load(Ordering::Relaxed);
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(thumbs.load(Ordering::Relaxed), n, "des miniatures arrivent encore après la clôture");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Mise à jour de bout en bout (IMPL.md, 7.5) : la console livre l'agent
+/// de sa version, signé ; un poste plus ancien ne le reçoit pas pendant la
+/// séance de sa salle (MAJ-4), puis le tire à travers le relais, vérifie
+/// la signature et l'empreinte, et l'installe (MAJ-1, MAJ-2).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_station_updates_itself_after_the_session() {
+    use surveo_console::engine::{load_packages, CONSOLE_VERSION};
+    use surveo_identity::release::{Product, ProjectKey, Release};
+    use surveo_protocol::{this_platform, CHUNK_SIZE};
+
+    let tmp = std::env::temp_dir().join(format!("surveo-e2e-maj-{}", random_id()));
+    let key = ProjectKey::generate();
+
+    // Console, avec l'agent de sa version pour ce système.
+    let mut engine = Engine::new(Store::new(tmp.join("console")), now_ms()).unwrap();
+    engine.create_establishment("Lycée test", "Mme Martin").unwrap();
+    let room = engine.create_room("B204", 6, 5).unwrap();
+    let program: Vec<u8> = (0..(3 * CHUNK_SIZE as usize + 1234)).map(|i| (i % 251) as u8).collect();
+    let shipped = tmp.join("mises-a-jour");
+    std::fs::create_dir_all(&shipped).unwrap();
+    std::fs::write(shipped.join("surveo-agent-test"), &program).unwrap();
+    let release = Release::new(Product::Agent, &this_platform(), CONSOLE_VERSION, program.len() as u64, &surveo_platform::files::sha256_hex(&program));
+    surveo_identity::save_json(&shipped.join("surveo-agent-test.maj"), &key.sign(&release), false).unwrap();
+    let (packages, problems) = load_packages(&shipped, &key.verifying_key(), CONSOLE_VERSION);
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_packages(packages, problems);
+
+    let (identity, trust, console, rights) = engine.relay_identity().unwrap();
+    let relay = Relay::start(RelayConfig { identity, trust, port: 0, discovery: None }).await.unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let local = relay.attach_console(&console, &rights);
+    engine.attach(Box::new(local.sender.clone()));
+    let engine = Arc::new(Mutex::new(engine));
+    {
+        let (handler, ticker) = (engine.clone(), engine.clone());
+        let mut frames = local.frames;
+        tokio::spawn(async move {
+            while let Some(f) = frames.recv().await {
+                if let Frame::Text(t) = f {
+                    handler.lock().unwrap().handle(serde_json::from_str::<ToConsole>(&t).unwrap(), now_ms());
+                }
+            }
+        });
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                ticker.lock().unwrap().tick(now_ms());
+            }
+        });
+    }
+    let tile = || engine.lock().unwrap().view().room.unwrap().stations.first().cloned();
+
+    // La séance est ouverte avant que le poste n'arrive.
+    engine.lock().unwrap().open_session(now_ms() + DEFAULT_DURATION_MS, now_ms()).unwrap();
+
+    // Agent d'une version plus ancienne, qui fait confiance à la clé du test.
+    let mut package = engine.lock().unwrap().package(&room).unwrap();
+    package.relays = vec![addr];
+    let identity = Identity::enroll_agent(&package, &new_member_id("poste")).unwrap();
+    let mut setup = AgentSetup::new(tmp.join("agent"), package, identity);
+    setup.files_dir = tmp.join("eleve").join("Surveo");
+    setup.discovery_port = 47962;
+    setup.proxy = Arc::new(MemoryProxy::default());
+    setup.info.version = "0.0.1".into();
+    setup.update_key = key.verifying_key();
+    let installed: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+    {
+        let installed = installed.clone();
+        setup.installer = Arc::new(move |path: &std::path::Path| {
+            installed.lock().unwrap().push(std::fs::read(path)?);
+            Ok(())
+        });
+    }
+    let ui = Arc::new(RecordingUi::default());
+    let (_student, run) = core::prepare(setup, ui.clone()).unwrap();
+    tokio::spawn(run);
+
+    until("poste dans la séance", || tile().is_some_and(|s| s.state == StationState::InSession)).await;
+    let t = tile().unwrap();
+    assert_eq!(t.version.as_deref(), Some("0.0.1"));
+    assert_eq!(t.update.as_deref(), Some(format!("À mettre à jour en {CONSOLE_VERSION} après la séance").as_str()));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(installed.lock().unwrap().is_empty(), "rien ne s'installe pendant la séance (MAJ-4)");
+
+    // Fin de la séance : la mise à jour part, arrive intacte, s'installe.
+    engine.lock().unwrap().close_session(now_ms(), false).unwrap();
+    until("mise à jour installée", || !installed.lock().unwrap().is_empty()).await;
+    assert_eq!(installed.lock().unwrap()[0], program);
+    until("installation annoncée", || tile().and_then(|s| s.update).as_deref() == Some("Mise à jour : installation…")).await;
+    let audit = engine.lock().unwrap().view().audit.unwrap();
+    assert!(audit.iter().any(|a| a.action == format!("Mise à jour en {CONSOLE_VERSION} proposée") && a.target == "poste 01"), "{audit:?}");
+
+    // Une console sans le rôle enseignant n'est pas obéie (CONF-3).
+    let mut other = relay.attach_console("console-technicien", &[surveo_protocol::Right::Technician]);
+    let cmd = surveo_protocol::Command::Identify { number: "07".into(), seconds: 3 };
+    other.sender.send(&surveo_protocol::FromConsole::Send { id: 4242, to: surveo_protocol::Target::All, cmd });
+    let refusal = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(f) = other.frames.recv().await {
+            if let Frame::Text(t) = f {
+                if let Ok(ToConsole::FromAgent { msg: surveo_protocol::AgentMsg::Ack { id: 4242, ok, detail }, .. }) = serde_json::from_str(&t) {
+                    return (ok, detail);
+                }
+            }
+        }
+        panic!("relais fermé");
+    })
+    .await
+    .expect("réponse du poste");
+    assert_eq!(refusal, (false, Some("la console n'a pas le rôle enseignant".into())));
+    assert!(ui.identified.lock().unwrap().is_empty());
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
