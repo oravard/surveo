@@ -1,78 +1,79 @@
 # Surveo
 
-Surveo aide l'enseignant à conduire une séance en salle informatique
-(TP, TD, formation) : savoir quels postes sont présents et où ils se
-trouvent dans la salle, suivre l'avancement du travail, distribuer et
-ramasser des fichiers, communiquer avec les élèves, reprendre la main
-quand il le faut.
+*[Version française](README.fr.md)*
 
-> **État du projet : en développement.** Surveo est en cours de refonte
-> complète à partir d'un premier prototype. La version d'essai couvre la
-> séance (plan de salle, miniatures des écrans, ouverture, prolongation et
-> clôture, retour des postes à leur état d'origine), la maîtrise de la
-> classe (écran en pause, filtrage web, applications interdites, mode
-> examen), la pédagogie (modèles de TP, suivi des étapes, rendus,
-> distribution de fichiers, sondages), la communication (messages,
-> conversation, demande d'aide, diffusion d'écran) et les mises à jour
-> des postes par la console, signées par le projet.
+Surveo helps teachers run a session in a computer lab (practical work,
+tutorials, training): know which computers are present and where they
+sit in the room, follow how the work is progressing, hand out and
+collect files, communicate with students, and take control when needed.
 
-## Principes
+> **Project status: in development.** Surveo is being completely
+> rewritten from an early prototype. The trial version covers the
+> session (room layout, screen thumbnails, opening, extending and
+> closing the session, returning computers to their original state),
+> classroom control (paused screens, web filtering, blocked
+> applications, exam mode), teaching (lab templates, step tracking,
+> submissions, file distribution, polls), communication (messages,
+> chat, help requests, screen broadcasting) and updates of the student
+> computers through the console, signed by the project.
 
-- **Pensé pour la salle de classe.** Surveo montre ce que l'enseignant
-  verrait en circulant dans la salle, pendant la séance, et rien de
-  plus par défaut.
-- **Autonome.** Pas de compte obligatoire, pas de connexion Internet
-  obligatoire : un enseignant seul peut s'en servir dans sa salle.
-- **Sans droits d'administration.** Installable sur les postes élèves
-  même quand l'enseignant n'est pas administrateur ; un déploiement par
-  le service informatique reste possible.
-- **Transparent.** Les élèves savent quand leur poste est relié à une
-  séance, et les postes reviennent à leur état d'origine à la fin.
-- **Respectueux des données.** Minimisation, traitements sensibles
-  désactivés par défaut et soumis à la décision de l'établissement,
-  hébergement en France pour la version hébergée.
+## Principles
 
-## Plateformes visées
+- **Designed for the classroom.** Surveo shows what the teacher would
+  see while walking around the room during the session, and nothing
+  more by default.
+- **Self-contained.** No account required, no Internet connection
+  required: a teacher on their own can use it in their room.
+- **No administrator rights needed.** It can be installed on student
+  computers even when the teacher is not an administrator; deployment
+  by the IT department remains possible.
+- **Transparent.** Students know when their computer is connected to a
+  session, and computers return to their original state at the end.
+- **Respectful of data.** Data minimisation, sensitive processing
+  disabled by default and subject to the institution's decision,
+  hosting in France for the hosted version.
 
-- Première version : Windows et Linux.
-- Envisagés ensuite : macOS, ChromeOS.
+## Target platforms
 
-## Construire
+- First version: Windows and Linux.
+- Considered later: macOS, ChromeOS.
 
-Depuis Linux (Fedora), avec Rust, Node.js, les bibliothèques de
-développement de WebKitGTK et de PipeWire, et la chaîne MinGW pour
-Windows :
+## Building
+
+From Linux (Fedora), with Rust, Node.js, the WebKitGTK and PipeWire
+development libraries, and the MinGW toolchain for Windows:
 
 ```sh
-scripts/build.sh            # Linux et Windows, dans dist/
+scripts/build.sh            # Linux and Windows, in dist/
 scripts/build.sh --linux-seul
 ```
 
-Chaque archive contient l'agent, la console (avec son relais intégré) et
-une notice d'essai, ainsi que, dans `mises-a-jour/`, l'agent de cette
-version pour chaque système, signé par la clé du projet : la console le
-propose aux postes plus anciens. La clé du projet se crée une fois
-(`surveo-signer cle ~/.config/surveo/cle-projet.json`), se garde hors du
-dépôt, et sa partie publique est inscrite dans
-`crates/surveo-identity/src/release.rs`. Les tests : `cargo test` (après
-une première construction des interfaces,
+Each archive contains the agent, the console (with its built-in relay)
+and trial instructions, as well as, in `mises-a-jour/`, this version's
+agent for each system, signed with the project key: the console offers
+it to older computers. The project key is created once
+(`surveo-signer cle ~/.config/surveo/cle-projet.json`), kept outside the
+repository, and its public part is recorded in
+`crates/surveo-identity/src/release.rs`. Tests: `cargo test` (after a
+first build of the user interfaces,
 `cd ui && npm ci && npm run build`).
 
 ## Documentation
 
-- [SPEC.md](SPEC.md) : ce que fait Surveo, vu de l'utilisateur.
-- [IMPL.md](IMPL.md) : comment c'est réalisé, et dans quel ordre.
-- [maquette/console-surveo.html](maquette/console-surveo.html) : maquette
-  cliquable de l'interface (console enseignant et poste élève), avec des
-  données fictives. À ouvrir dans un navigateur.
+- [SPEC.md](SPEC.md) (in French): what Surveo does, from the user's
+  point of view.
+- [IMPL.md](IMPL.md) (in French): how it is built, and in what order.
+- [maquette/console-surveo.html](maquette/console-surveo.html): clickable
+  mockup of the interface (teacher console and student computer), with
+  fictitious data. Open it in a browser.
 
-## Licence
+## License
 
-Surveo est un logiciel libre distribué sous la licence publique de
-l'Union européenne **EUPL 1.2** (voir [LICENSE](LICENSE)). Le texte de la
-licence existe dans toutes les langues officielles de l'Union, dont le
-français, avec la même valeur juridique :
+Surveo is free software distributed under the European Union Public
+Licence **EUPL 1.2** (see [LICENSE](LICENSE)). The licence text exists
+in all official languages of the European Union, with the same legal
+value:
 <https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12>.
 
-« Surveo » est le nom du projet ; son usage pour désigner une version
-dérivée n'est pas couvert par la licence du code.
+"Surveo" is the name of the project; using it to designate a derived
+version is not covered by the code licence.
