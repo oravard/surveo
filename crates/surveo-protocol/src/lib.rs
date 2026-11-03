@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 /// version plus ancienne, à partir de [`MIN_UPDATABLE_PROTOCOL`], est
 /// accepté pour sa seule mise à jour ; tout autre écart est refusé avec un
 /// motif explicite.
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 7;
 
 /// Plus ancienne version du protocole qu'une console sait mettre à jour :
 /// la première dont l'agent sait recevoir une mise à jour.
@@ -532,11 +532,104 @@ pub enum Target {
     Members(Vec<MemberId>),
 }
 
+/// Étape d'un appairage (SPEC.md, 6.5 ; IMPL.md, 6.4), entre la
+/// nouvelle console et la console qui appaire, par le relais. Le relais
+/// n'en lit rien : le code ne passe jamais, et ce qui en dépend est
+/// scellé (`surveo_identity::pairing`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum PairStep {
+    /// Message SPAKE2 de la nouvelle console.
+    Start { spake: String },
+    /// Message SPAKE2 de la console qui appaire.
+    Reply { spake: String },
+    /// Clé publique et nom de la nouvelle console, scellés.
+    Request { sealed: String },
+    /// Certificat et rattachement de la nouvelle console, scellés.
+    Grant { sealed: String },
+    /// Code erroné, expiré ou épuisé (PAIR-7, PAIR-8).
+    Failed { reason: String },
+}
+
+impl PairStep {
+    /// Dernière étape : le relais ferme ensuite la connexion.
+    pub fn last(&self) -> bool {
+        matches!(self, PairStep::Grant { .. } | PairStep::Failed { .. })
+    }
+}
+
+/// Modification de la configuration de l'établissement (SPEC.md,
+/// RECONF-7), qu'une console jointe demande à celle qui porte le relais :
+/// celle-ci vérifie les rôles de la demandeuse, l'applique et publie la
+/// nouvelle configuration signée.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ConfigEdit {
+    /// L'identifiant est tiré par la console qui demande la salle.
+    CreateRoom { room: RoomId, name: String, cols: u8, rows: u8 },
+    ResizeRoom { room: RoomId, cols: u8, rows: u8 },
+    /// Placer un poste ; si la place est prise, les deux postes échangent
+    /// leurs places (SALLE-3).
+    Place { room: RoomId, member: MemberId, col: u8, row: u8 },
+    Unplace { room: RoomId, member: MemberId },
+    /// Listes communes de l'établissement (RECONF-8).
+    SaveSiteList { name: String, sites: Vec<String> },
+    DeleteSiteList { name: String },
+    SaveAppList { name: String, apps: Vec<String> },
+    DeleteAppList { name: String },
+}
+
+impl ConfigEdit {
+    /// Rôle que la console doit détenir (RECONF-7) : placer un poste relève
+    /// de l'enseignant (SALLE-3), les salles et leurs plans du technicien,
+    /// les listes communes de l'établissement (ROLE-1).
+    pub fn right(&self) -> Right {
+        match self {
+            ConfigEdit::Place { .. } | ConfigEdit::Unplace { .. } => Right::Teacher,
+            ConfigEdit::CreateRoom { .. } | ConfigEdit::ResizeRoom { .. } => Right::Technician,
+            _ => Right::Establishment,
+        }
+    }
+}
+
+/// Une console connectée au relais, d'après son certificat (PAIR-11).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ConsolePresence {
+    pub member: MemberId,
+    pub name: String,
+    pub rights: Vec<Right>,
+}
+
 /// Console → relais.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum FromConsole {
     Send { id: u64, to: Target, cmd: Command },
+    /// La console attend, ou n'attend plus, une console à appairer
+    /// (PAIR-1) : le relais lui remet les connexions d'appairage et répond
+    /// aux recherches d'une nouvelle console. Rôle établissement.
+    PairWindow { open: bool },
+    /// Réponse à une étape d'appairage reçue par [`ToConsole::Pair`].
+    Pair { conn: u64, step: PairStep },
+    /// Liste des consoles retirées, signée par l'établissement, en JSON
+    /// (`surveo_identity::Revocations`, PAIR-5) : le relais la vérifie,
+    /// déconnecte les consoles retirées et les refuse ensuite.
+    Revoke { revocations: String },
+    /// Configuration de l'établissement, signée par sa clé, en JSON
+    /// (`surveo_identity::SignedConfig`, RECONF-6) : le relais la vérifie,
+    /// garde la plus récente et la remet à chaque console.
+    Config { config: String },
+    /// Demande de modification de la configuration (RECONF-7), remise à
+    /// la console qui porte le relais.
+    Edit { id: u64, edit: ConfigEdit },
+    /// Réponse de la console qui porte le relais à la demande `id` de la
+    /// console `to` : faite, ou refusée avec le motif.
+    Edited {
+        to: MemberId,
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 /// Relais → agent.
@@ -645,6 +738,25 @@ pub enum ToConsole {
     /// Connexion refusée par le relais (CONF-3), pour que l'enseignant
     /// comprenne pourquoi un poste n'apparaît pas.
     Refused { peer: String, reason: String },
+    /// Étape d'un appairage, sur la connexion d'appairage `conn`, remise à
+    /// la console qui l'attend.
+    Pair { conn: u64, step: PairStep },
+    /// Consoles connectées au relais, à chaque arrivée ou départ.
+    Consoles { consoles: Vec<ConsolePresence> },
+    /// Nouvelle liste des consoles retirées, appliquée par le relais.
+    Revoked { revocations: String },
+    /// Configuration de l'établissement la plus récente (RECONF-6), à
+    /// l'arrivée de la console et à chaque modification.
+    Config { config: String },
+    /// Pour la console qui porte le relais : demande de modification de la
+    /// console `from`, avec son nom et ses rôles lus dans son certificat.
+    Edit { from: MemberId, name: String, rights: Vec<Right>, id: u64, edit: ConfigEdit },
+    /// Réponse à la demande `id` de cette console.
+    Edited {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 /// Nature d'une trame binaire.

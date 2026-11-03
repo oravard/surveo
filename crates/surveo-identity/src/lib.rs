@@ -16,7 +16,14 @@
 //!   permettent (CONF-3).
 //! - Les **versions** de Surveo sont signées par la clé du projet
 //!   ([`release`], MAJ-2).
+//! - Une console rejoint l'établissement par un **code d'appairage**
+//!   ([`pairing`], PAIR-1 à PAIR-4) ; son retrait est inscrit dans une
+//!   liste signée par l'établissement ([`Revocations`], PAIR-5).
+//! - La **configuration de l'établissement** (salles, plans, listes
+//!   communes) est signée par la clé d'établissement ([`SignedConfig`],
+//!   RECONF-6).
 
+pub mod pairing;
 pub mod release;
 
 pub use ed25519_dalek::VerifyingKey;
@@ -53,6 +60,10 @@ struct CertBody<'a> {
     /// d'avant la tranche 5.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     rights: &'a [Right],
+    /// Nom d'une console, celui de son enseignant ; absent des
+    /// certificats d'avant la tranche 6, qui gardent leur signature.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    name: &'a str,
     pubkey: &'a str,
 }
 
@@ -67,6 +78,9 @@ pub struct Cert {
     /// Rôles d'une console (ROLE-1) ; aucun pour les autres membres.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rights: Vec<Right>,
+    /// Nom d'une console (PAIR-11) ; vide pour les autres membres.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub pubkey: String,
     pub sig: String,
 }
@@ -80,6 +94,7 @@ impl Cert {
             role: self.role,
             room: self.room.as_deref(),
             rights: &self.rights,
+            name: &self.name,
             pubkey: &self.pubkey,
         };
         let mut m = b"surveo-cert-v1\0".to_vec();
@@ -99,6 +114,7 @@ impl Cert {
             role,
             room: room.map(Into::into),
             rights: vec![],
+            name: String::new(),
             pubkey: hex::encode(key.to_bytes()),
             sig: String::new(),
         };
@@ -124,6 +140,8 @@ pub struct Verified {
     pub room: Option<RoomId>,
     /// Rôles d'une console (ROLE-1).
     pub rights: Vec<Right>,
+    /// Nom d'une console (PAIR-11).
+    pub name: String,
     pub key: VerifyingKey,
 }
 
@@ -139,7 +157,7 @@ impl Credential {
         if cert.etab != trust.public.id {
             bail!("membre d'un autre établissement ({})", cert.etab);
         }
-        if cert.role != Role::Console && !cert.rights.is_empty() {
+        if cert.role != Role::Console && !(cert.rights.is_empty() && cert.name.is_empty()) {
             bail!("seule une console détient des rôles");
         }
         match &self.via {
@@ -171,6 +189,7 @@ impl Credential {
             role: cert.role,
             room: cert.room.clone(),
             rights: cert.rights.clone(),
+            name: cert.name.clone(),
             key: vk_from_hex(&cert.pubkey)?,
         })
     }
@@ -199,6 +218,11 @@ impl Trust {
 
     pub fn etab_id(&self) -> &str {
         &self.public.id
+    }
+
+    /// Vérifie une signature de l'établissement.
+    fn signed(&self, msg: &[u8], sig: &str) -> Result<()> {
+        verify_hex(&self.key, msg, sig)
     }
 }
 
@@ -305,28 +329,48 @@ impl Establishment {
         Identity { credential: Credential { cert, via: None }, key }
     }
 
-    /// Certificat d'une console, avec ses rôles (ROLE-1).
-    pub fn issue_console(&self, member: &str, rights: &[Right]) -> Identity {
+    /// Certificat d'une console, avec son nom et ses rôles (ROLE-1).
+    pub fn issue_console(&self, member: &str, name: &str, rights: &[Right]) -> Identity {
         let key = SigningKey::generate(&mut rand::rngs::OsRng);
-        Identity { credential: Credential { cert: self.console_cert(member, rights, &key.verifying_key()), via: None }, key }
+        Identity { credential: Credential { cert: self.console_cert(member, name, rights, &key.verifying_key()), via: None }, key }
     }
 
     /// Nouveau certificat pour une console déjà membre, avec ces rôles :
-    /// même membre, même clé (une console d'avant la tranche 5 n'avait pas
-    /// de rôles).
+    /// même membre, même nom, même clé (une console d'avant la tranche 5
+    /// n'avait pas de rôles).
     pub fn recertify_console(&self, id: &Identity, rights: &[Right]) -> Identity {
-        let cert = self.console_cert(id.member(), rights, &id.key.verifying_key());
+        let cert = self.console_cert(id.member(), &id.credential.cert.name, rights, &id.key.verifying_key());
         Identity { credential: Credential { cert, via: None }, key: id.key.clone() }
     }
 
-    fn console_cert(&self, member: &str, rights: &[Right], key: &VerifyingKey) -> Cert {
+    /// Certificat d'une console appairée, pour la clé publique qu'elle a
+    /// créée elle-même (PAIR-2) : sa clé privée ne quitte jamais son poste.
+    pub fn certify_console(&self, member: &str, name: &str, rights: &[Right], pubkey: &str) -> Result<Credential> {
+        let cert = self.console_cert(member, name, rights, &vk_from_hex(pubkey)?);
+        Ok(Credential { cert, via: None })
+    }
+
+    fn console_cert(&self, member: &str, name: &str, rights: &[Right], key: &VerifyingKey) -> Cert {
         let mut rights = rights.to_vec();
         rights.sort();
         rights.dedup();
         let mut cert = Cert::issue(&self.key, &self.public.id, member, Role::Console, None, key);
         cert.rights = rights;
+        cert.name = name.into();
         cert.sig = hex::encode(self.key.sign(&cert.signed_bytes()).to_bytes());
         cert
+    }
+
+    /// Liste des consoles retirées, avec `member` en plus (PAIR-5). Son
+    /// numéro croît à chaque retrait : un relais garde la plus récente.
+    pub fn revoke(&self, current: Option<&Revocations>, member: &str) -> Revocations {
+        let mut members = current.map(|r| r.members.clone()).unwrap_or_default();
+        if !members.iter().any(|m| m == member) {
+            members.push(member.into());
+        }
+        let mut r = Revocations { v: FORMAT, etab: self.public.id.clone(), serial: current.map_or(1, |r| r.serial + 1), members, sig: String::new() };
+        r.sig = hex::encode(self.key.sign(&r.signed_bytes()).to_bytes());
+        r
     }
 
     /// Paquet de rattachement d'une salle (INST-3).
@@ -361,6 +405,94 @@ pub struct Package {
     #[serde(default)]
     pub relays: Vec<String>,
     pub installer: IdentityFile,
+}
+
+/// Consoles retirées de l'établissement (PAIR-5), signées par la clé
+/// d'établissement : un relais refuse ces membres, même s'il reçoit la
+/// liste d'une autre console que celle qui les a retirés.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Revocations {
+    pub v: u8,
+    pub etab: String,
+    /// Croît à chaque retrait.
+    pub serial: u64,
+    pub members: Vec<MemberId>,
+    pub sig: String,
+}
+
+impl Revocations {
+    fn signed_bytes(&self) -> Vec<u8> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            v: u8,
+            etab: &'a str,
+            serial: u64,
+            members: &'a [MemberId],
+        }
+        let mut m = b"surveo-revocations-v1\0".to_vec();
+        let body = Body { v: self.v, etab: &self.etab, serial: self.serial, members: &self.members };
+        m.extend_from_slice(&serde_json::to_vec(&body).expect("sérialisation des retraits"));
+        m
+    }
+
+    /// La liste vient-elle de l'établissement ?
+    pub fn verify(&self, trust: &Trust) -> Result<()> {
+        if self.etab != trust.public.id {
+            bail!("liste de retraits d'un autre établissement");
+        }
+        trust.signed(&self.signed_bytes(), &self.sig).map_err(|_| anyhow!("liste de retraits non signée par l'établissement"))
+    }
+
+    pub fn contains(&self, member: &str) -> bool {
+        self.members.iter().any(|m| m == member)
+    }
+}
+
+/// Configuration de l'établissement (SPEC.md, RECONF-6), signée par la clé
+/// d'établissement. Son contenu (`body`, en JSON) est celui des consoles ;
+/// la signature porte sur ce texte exact, comme pour une version
+/// ([`release`]) : un champ ajouté plus tard ne l'invalide pas. Son numéro
+/// croît à chaque modification : on garde la plus récente.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SignedConfig {
+    pub v: u8,
+    pub etab: String,
+    pub serial: u64,
+    pub body: String,
+    pub sig: String,
+}
+
+impl SignedConfig {
+    fn signed_bytes(&self) -> Vec<u8> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            v: u8,
+            etab: &'a str,
+            serial: u64,
+            body: &'a str,
+        }
+        let mut m = b"surveo-config-v1\0".to_vec();
+        let body = Body { v: self.v, etab: &self.etab, serial: self.serial, body: &self.body };
+        m.extend_from_slice(&serde_json::to_vec(&body).expect("sérialisation de la configuration"));
+        m
+    }
+
+    /// La configuration vient-elle de l'établissement ?
+    pub fn verify(&self, trust: &Trust) -> Result<()> {
+        if self.etab != trust.public.id {
+            bail!("configuration d'un autre établissement");
+        }
+        trust.signed(&self.signed_bytes(), &self.sig).map_err(|_| anyhow!("configuration non signée par l'établissement"))
+    }
+}
+
+impl Establishment {
+    /// Signe ce contenu de la configuration sous ce numéro (RECONF-6).
+    pub fn sign_config(&self, serial: u64, body: String) -> SignedConfig {
+        let mut c = SignedConfig { v: FORMAT, etab: self.public.id.clone(), serial, body, sig: String::new() };
+        c.sig = hex::encode(self.key.sign(&c.signed_bytes()).to_bytes());
+        c
+    }
 }
 
 /// Identifiant aléatoire d'un membre, par exemple `poste-3f9a0c12d4e5`.
@@ -508,7 +640,7 @@ mod tests {
     fn console_rights_are_signed() {
         let etab = Establishment::create("A");
         let trust = etab.trust();
-        let console = etab.issue_console("console-1", &[Right::Technician, Right::Teacher, Right::Teacher]);
+        let console = etab.issue_console("console-1", "M. Durand", &[Right::Technician, Right::Teacher, Right::Teacher]);
         let v = console.credential.verify(&trust).unwrap();
         assert_eq!(v.rights, vec![Right::Teacher, Right::Technician]);
 
@@ -538,7 +670,64 @@ mod tests {
 
         let renewed = etab.recertify_console(&reloaded, &Right::ALL);
         assert_eq!(renewed.member(), "console-1");
+        assert!(!serde_json::to_string(&renewed.credential).unwrap().contains("name"), "sans nom, la forme d'avant");
         assert_eq!(renewed.credential.cert.pubkey, old.credential.cert.pubkey);
         assert_eq!(renewed.credential.verify(&trust).unwrap().rights, Right::ALL.to_vec());
+    }
+
+    #[test]
+    fn a_console_name_is_signed() {
+        let etab = Establishment::create("A");
+        let trust = etab.trust();
+        let c = etab.issue_console("console-1", "Mme Martin", &[Right::Teacher]);
+        assert_eq!(c.credential.verify(&trust).unwrap().name, "Mme Martin");
+        let mut forged = c.credential.clone();
+        forged.cert.name = "M. Durand".into();
+        assert!(forged.verify(&trust).is_err());
+        // Un poste ne porte pas de nom signé.
+        let relay = etab.issue("relais", Role::Relay);
+        let mut named = relay.credential.clone();
+        named.cert.name = "relais".into();
+        assert!(named.verify(&trust).is_err());
+    }
+
+    #[test]
+    fn revocations_are_signed_and_grow() {
+        let etab = Establishment::create("A");
+        let trust = etab.trust();
+        let r1 = etab.revoke(None, "console-2");
+        r1.verify(&trust).unwrap();
+        let r2 = etab.revoke(Some(&r1), "console-3");
+        assert_eq!((r2.serial, r2.members.clone()), (2, vec!["console-2".to_string(), "console-3".to_string()]));
+        assert!(r2.contains("console-3") && !r2.contains("console-1"));
+        assert_eq!(etab.revoke(Some(&r2), "console-2").members.len(), 2);
+
+        // Une console ne se retire pas de la liste, et un autre
+        // établissement n'y ajoute rien.
+        let mut forged = r2.clone();
+        forged.members.retain(|m| m != "console-2");
+        assert!(forged.verify(&trust).is_err());
+        let other = Establishment::create("B").revoke(None, "console-1");
+        assert!(other.verify(&trust).is_err());
+    }
+
+    #[test]
+    fn the_configuration_is_signed_by_the_establishment() {
+        let etab = Establishment::create("A");
+        let trust = etab.trust();
+        let c = etab.sign_config(3, r#"{"rooms":[]}"#.into());
+        c.verify(&trust).unwrap();
+        let reloaded: SignedConfig = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        reloaded.verify(&trust).unwrap();
+
+        // Contenu ou numéro retouchés, autre établissement : refusés.
+        let mut forged = c.clone();
+        forged.body = r#"{"rooms":[{"name":"X"}]}"#.into();
+        assert!(forged.verify(&trust).is_err());
+        let mut bumped = c.clone();
+        bumped.serial = 4;
+        assert!(bumped.verify(&trust).is_err());
+        let other = Establishment::create("B").sign_config(3, c.body.clone());
+        assert!(other.verify(&trust).unwrap_err().to_string().contains("autre établissement"));
     }
 }

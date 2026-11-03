@@ -52,7 +52,7 @@ impl Engine {
     }
 
     /// Le poste fait-il partie de la séance en cours ?
-    fn in_current_session(&self, member: &str) -> bool {
+    pub(super) fn in_current_session(&self, member: &str) -> bool {
         let Some(s) = &self.session else { return false };
         s.members.contains(member) || self.online.get(member).is_some_and(|o| o.session.as_ref() == Some(&s.id))
     }
@@ -590,11 +590,9 @@ mod tests {
 
     /// Commandes envoyées, avec leur identifiant et leur poste.
     fn sent(rec: &Recorder) -> Vec<(u64, MemberId, Command)> {
-        rec.0
-            .lock()
-            .unwrap()
-            .drain(..)
-            .map(|FromConsole::Send { id, to, cmd }| {
+        rec.ids_to()
+            .into_iter()
+            .map(|(id, to, cmd)| {
                 let m = match to {
                     Target::Members(m) => m[0].clone(),
                     _ => "*".into(),

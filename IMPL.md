@@ -14,7 +14,7 @@ par les identifiants de règles.
 | 1. Maquette | `maquette/console-surveo.html`, validée (SPEC.md, 9.10) | Fait |
 | 2. Prototypes techniques | Lever les risques techniques un par un (ci-dessous) | Fait |
 | 3. Architecture | Composants, protocole, organisation du code, à partir des résultats de la phase 2 | Validée ([Architecture](#architecture)) ; questions ouvertes reportées au développement |
-| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 5 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance), [7.5](#75-mises-à-jour)) |
+| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 7 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance), [7.5](#75-mises-à-jour), [6.4](#64-appairer-une-console), [7.6](#76-reconfiguration-dune-salle)) |
 
 ### Phase 2 — prototypes techniques
 
@@ -283,15 +283,15 @@ communes :
 | Crate | Dossier | Rôle |
 |---|---|---|
 | `surveo-protocol` | `crates/` | Messages de contrôle et trames binaires, version du protocole. Partagée par tous. |
-| `surveo-identity` | `crates/` | Clé d'établissement, certificats de membre et rôles, paquet de rattachement (6.1, 6.2) ; versions signées par la clé du projet, et l'outil `surveo-signer` qui les signe (7.5). |
+| `surveo-identity` | `crates/` | Clé d'établissement, certificats de membre et rôles, paquet de rattachement (6.1, 6.2) ; appairage par code et liste signée des consoles retirées (6.4) ; versions signées par la clé du projet, et l'outil `surveo-signer` qui les signe (7.5) ; configuration de l'établissement signée (7.6). |
 | `surveo-net` | `crates/` | WebSocket sur TLS, authentification mutuelle liée à la session TLS, recherche du relais sur le réseau local. |
 | `surveo-relay-core` | `crates/` | Moteur du relais, autonome ou embarqué dans la console (7.4). |
 | `surveo-platform` | `crates/` | Capacités par OS : capture d'écran, démarrage de session, proxy de l'utilisateur, applications de la session, fichiers de l'utilisateur (Documents, ouverture), dossiers. |
 | `surveo-agent` | `apps/agent/` | Agent du poste élève : un cœur sans interface (`lib`) et l'application Tauri (`main`). |
-| `surveo-console` | `apps/console/` | Console : un cœur sans interface (`lib`), l'application Tauri qui embarque le relais (`main`). |
+| `surveo-console` | `apps/console/` | Console : un cœur sans interface (`lib`, dont la liaison d'une console jointe au relais d'une autre et la configuration de l'établissement), l'application Tauri qui embarque le relais ou se joint à celui de l'établissement (`main`). |
 
 Le binaire relais autonome (relais d'établissement ou hébergé) viendra
-avec l'étape 9 ; le moteur est déjà le même.
+avec l'étape 12 ; le moteur est déjà le même.
 
 - **Interfaces** : Svelte 5 et TypeScript, construites par Vite, dans
   `ui/` : un seul projet npm, deux interfaces (`ui/console`,
@@ -322,7 +322,7 @@ l'utilisateur, où il est administrateur). Chaque incrément est vertical
 (du poste à la console) et s'achève par un build des trois composants.
 Les premiers builds peuvent être non signés en Authenticode — testables
 parce que l'utilisateur est administrateur de ses postes ; la signature
-Authenticode est formalisée à l'étape 9 (INST-7). À partir de l'étape 5,
+Authenticode est formalisée à l'étape 12 (INST-7). À partir de l'étape 5,
 les agents se mettent à jour par la console (7.5).
 
 1. **Séance minimale (et socle)** — fait ([1.2](#12-séance-minimale)) :
@@ -346,16 +346,25 @@ les agents se mettent à jour par la console (7.5).
    hors séance ; poste plus ancien accepté pour sa mise à jour ; rôles
    dans les certificats, vérifiés par le poste ; journal d'audit et
    espace Administrer (chap. 6, 7).
-6. **Plusieurs consoles** : appairage par code, retrait d'une console,
-   console jointe au relais d'une autre, configuration signée poussée
-   (plans, listes communes, relais), responsable de séance, mise à jour
-   des consoles (chap. 6, 7).
-7. **IA** : classifieurs locaux, IA générative via le relais (chap. 5).
-8. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
-   (chap. 8).
-9. **Durcissement et diffusion** : signature du code et soumission aux
-   éditeurs d'antivirus (INST-7, 7.3), paquets d'installation, relais
-   d'établissement et hébergé, deux modes de déploiement.
+6. **Appairage** — fait ([6.4](#64-appairer-une-console)) : appairage
+   d'une console par code, retrait d'une console, console jointe au
+   relais d'une autre (chap. 6, 7).
+7. **Configuration partagée** — fait ([7.6](#76-reconfiguration-dune-salle)) :
+   salles, plans et listes communes tenus par la console qui porte le
+   relais, signés par la clé d'établissement et partagés par toutes les
+   consoles (chap. 7).
+8. **Plusieurs consoles sur une séance** : responsable de séance, les
+   autres consoles observent et agissent selon leurs rôles (chap. 6).
+9. **Mise à jour des consoles** : une console jointe reçoit la version
+   de celle qui porte le relais (chap. 7).
+10. **IA** : classifieurs locaux, IA générative via le relais (chap. 5).
+11. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
+    (chap. 8).
+12. **Durcissement et diffusion** : signature du code et soumission aux
+    éditeurs d'antivirus (INST-7, 7.3), paquets d'installation, relais
+    d'établissement et hébergé, configuration de poste poussée aux
+    agents et changement de relais (RECONF-1 à RECONF-3), deux modes de
+    déploiement.
 
 À chaque incrément à partir du premier, le résultat est un jeu
 agent/console/relais déployable sur une salle pour l'éprouver.
@@ -410,6 +419,26 @@ s'éclaircira en avançant).
   console livre l'agent de sa version pour chaque système ; ce qu'échange
   un poste plus ancien pour sa mise à jour garde sa forme d'une version à
   l'autre (7.5).
+- 3 novembre 2026, au début de l'étape 6, choix de l'utilisateur :
+  l'étape « Plusieurs consoles » est coupée en deux. D'abord
+  l'appairage, le retrait et la console jointe ; ensuite la
+  configuration partagée, la séance à plusieurs consoles et la mise à
+  jour des consoles. Les étapes suivantes sont renumérotées. Le rôle
+  établissement accordé par un code remet la clé d'établissement ; une
+  seule console porte le relais ; les plans seront partagés et signés à
+  l'étape 7 (SPEC.md, 6.9). Appairage par SPAKE2 et ChaCha20-Poly1305
+  (crates `spake2`, `chacha20poly1305`) : un code court ne se devine pas
+  en écoutant le réseau (6.4).
+- 3 novembre 2026, au début de l'étape 7, découpage laissé au choix de
+  la réalisation par l'utilisateur : « Plusieurs consoles » devient
+  trois étapes, la configuration partagée (7), plusieurs consoles sur
+  une séance (8) et la mise à jour des consoles (9) ; les suivantes sont
+  renumérotées. La configuration de poste poussée aux agents (changement
+  de relais, RECONF-1 à RECONF-3) rejoint le relais d'établissement
+  (étape 12) : tant que le relais est dans une console, il n'y a pas
+  d'autre relais où basculer. La configuration est tenue par la seule
+  console qui porte le relais, qui la signe avec la clé d'établissement
+  (SPEC.md, 7.9 ; 7.6).
 
 ### Questions ouvertes
 
@@ -1601,9 +1630,9 @@ accord, mêmes rappels).
   protocole entraînent un refus explicite, journalisé par le relais et
   signalé à la console (« Connexions refusées », CONF-3).
 
-Pas encore réalisé (tranche 6) : le code d'appairage (PAIR-1), le
-retrait d'une console (PAIR-5), la révocation d'un paquet de
-rattachement ; ni la sauvegarde de la clé d'établissement.
+Le code d'appairage et le retrait d'une console sont en 6.4. Pas encore
+réalisés : la révocation d'un paquet de rattachement, la sauvegarde de
+la clé d'établissement.
 
 ### 6.2 Les trois rôles
 
@@ -1614,7 +1643,7 @@ mises à jour (7.5).
 ROLE-3 pour ce qui existe (espace Administrer), CONF-1 (la console qui
 crée l'établissement détient les trois rôles), CONF-3 (le poste vérifie
 le rôle à chaque commande), ESPACE-3. Hors de la tranche : appairage,
-retrait et plusieurs consoles (PAIR, MULTI, tranche 6), outils
+retrait et plusieurs consoles (PAIR, MULTI : 6.4 et étape 8), outils
 techniques bruts (ROLE-4).
 
 - **Certificat** (`crates/surveo-identity`) : le certificat d'une console
@@ -1647,7 +1676,7 @@ techniques bruts (ROLE-4).
 **Règles couvertes** : AUDIT-1 et AUDIT-2 pour ce qui existe, AUDIT-3,
 AUDITC-2, AUDITC-3 (export), MAIT-4, ROLE-5, MAJ-8. Hors de la
 tranche : conservation et purge (AUDITC-1, chap. 8), appairages et
-retraits (tranche 6), actions techniques.
+retraits (6.4), actions techniques.
 
 Le journal reste `journal.jsonl` dans le dossier de la console, une
 entrée par ligne : quand, qui (le nom de l'enseignant), quoi, sur quoi
@@ -1656,13 +1685,166 @@ cours s'il y en a une ; jamais le contenu des échanges. Les entrées des
 versions précédentes (restrictions seulement) se relisent telles
 quelles. Y entrent : la création de l'établissement, l'ouverture et la
 clôture de chaque séance (ou sa fin d'elle-même), chaque restriction
-(MAIT-4), l'enregistrement d'un paquet d'installation, et les mises à
-jour (réglage, décision, proposition, refus, échec, version installée).
+(MAIT-4), l'enregistrement d'un paquet d'installation, les mises à jour
+(réglage, décision, proposition, refus, échec, version installée), et
+les consoles (code engendré ou annulé, console appairée, retirée,
+établissement rejoint ; 6.4).
 
 La console garde en mémoire les 300 dernières entrées, que l'espace
 Administrer montre, la plus récente d'abord, au rôle établissement.
 « Exporter… » écrit tout le journal en CSV (séparateur `;`, date et heure
 locales), pour un tableur.
+
+### 6.4 Appairer une console
+
+Sixième tranche de la phase 4. Version 0.6.0, protocole 6 : une console
+0.5 et une console 0.6 se refusent (« relais d'une autre version ») ;
+les agents 0.5 se mettent à jour par la console 0.6 (7.5).
+
+**Règles couvertes** : PAIR-1 à PAIR-11, RELAIS-7, MULTI-5 ; critères 4
+et 5 du chapitre 6 de SPEC.md. Hors de la tranche : la configuration
+partagée (RECONF, plans et listes communes, tranche 7, 7.6), plusieurs
+consoles sur une même séance (MULTI-1 à MULTI-4, étape 8) et la mise à
+jour des consoles (étape 9). L'appairage par un technicien sans le rôle
+établissement reste une question ouverte (SPEC.md, 6.10).
+
+**Code et échange** (`crates/surveo-identity/src/pairing.rs`) : le code
+compte huit caractères tirés de `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`
+(40 bits), écrit `K7QM-4TZP` ; la saisie ignore la casse, les espaces et
+le tiret. Il sert de mot de passe à un échange SPAKE2 symétrique
+(`spake2`, groupe Ed25519) : chaque côté n'en tire la même clé que s'il
+connaît le même code, et rien de ce qui passe ne permet de deviner le
+code hors ligne (PAIR-9). La clé commune, passée par SHA-256, scelle en
+ChaCha20-Poly1305 deux messages, un dans chaque sens, chacun avec son
+nonce :
+
+1. la nouvelle console envoie son message SPAKE2 ;
+2. la console qui appaire répond par le sien ;
+3. la nouvelle console envoie, scellés, la clé publique qu'elle a créée,
+   le nom de son enseignant et sa version (`PairRequest`) ; sa clé
+   privée ne quitte jamais son poste ;
+4. la console qui appaire les ouvre — un échec veut dire un autre code —
+   et renvoie, scellés (`PairGrant`), le certificat de la nouvelle
+   console, la partie publique de l'établissement, la clé
+   d'établissement si le code accorde le rôle établissement (PAIR-10),
+   les adresses du relais et la configuration de l'établissement, signée
+   (7.6).
+
+La nouvelle console vérifie enfin que le relais qui l'a accueillie
+s'authentifiait bien au nom de l'établissement accordé. Le certificat
+d'une console porte désormais son nom (`name`, signé, omis quand il est
+vide : les certificats d'avant gardent leur signature).
+
+**Par le relais** (PAIR-4 ; `surveo-net`, `handshake.rs` et
+`discovery.rs` ; `surveo-relay-core`) : à son défi, une nouvelle console
+répond par une demande d'appairage au lieu de s'authentifier. Le relais
+ne l'admet que si une console du rôle établissement a ouvert
+l'appairage (`FromConsole::PairWindow`), et seulement dans la même
+version du protocole. Il remet alors chaque étape à cette console
+(`ToConsole::Pair`) et ses réponses à la nouvelle (`FromConsole::Pair`),
+sans rien y lire, jusqu'à la dernière ou au bout de 30 s. Pendant
+l'appairage, il répond aussi à la recherche d'une nouvelle console sur
+le réseau local, qui ne connaît pas encore l'identifiant de
+l'établissement (datagramme `appairage`). Un seul appairage à la fois
+par relais ; il se ferme quand sa console part.
+
+**Console qui appaire** (`apps/console/src/engine/consoles.rs`) : il lui
+faut le rôle établissement et la clé d'établissement. « Appairer une
+console… » engendre le code avec les rôles cochés, enseignant seul par
+défaut (PAIR-3) ; un nouveau code remplace le précédent. Le code vaut
+10 minutes et une seule console ; la troisième saisie erronée l'annule
+(PAIR-7). Elle signe le certificat de la nouvelle console, l'inscrit
+dans `consoles.json` (nom, rôles, date) et le dit à l'enseignant
+(« Mme Martin a rejoint l'établissement »). La réponse part avant la
+fermeture de l'appairage, sans quoi le relais ne la remettrait plus.
+
+**Nouvelle console** (`apps/console/src/remote.rs`,
+`Engine::join_establishment`) : à son premier lancement, « Rejoindre un
+établissement » demande le code, le nom de l'enseignant et, au besoin,
+l'adresse du relais (le port 47824 est ajouté s'il manque) ; sinon elle
+cherche les relais qui attendent un appairage. Elle range son identité
+(`console.json`, sans relais intégré, avec la partie publique de
+l'établissement), la clé d'établissement si elle l'a reçue, la
+configuration reçue (`configuration.json`) et les adresses du relais
+(`relais.json`). Tout refus lié au code
+se lit « Code d'appairage incorrect ou expiré. » (PAIR-8).
+
+**Console jointe** (RELAIS-7) : une console sans relais intégré se joint
+à celui de l'établissement par les adresses connues, la dernière jointe
+d'abord, puis par la recherche locale de son établissement, comme un
+poste (DECOUV-1). Elle s'y authentifie comme console, reçoit les mêmes
+messages qu'une console embarquée et se reconnecte seule (1 à 10 s) ; le
+panneau dit à quel relais elle est jointe, ou pourquoi elle ne l'est pas.
+Elle ne propose aucune mise à jour aux postes, et sans la clé
+d'établissement elle ne prépare pas de paquet d'installation.
+
+**Retrait** (PAIR-5, PAIR-11) : la liste des consoles retirées
+(`Revocations`, `surveo-identity`) est signée par la clé
+d'établissement, avec un numéro qui croît à chaque retrait. La console
+qui retire la garde (`retraits.json`) et l'envoie au relais
+(`FromConsole::Revoke`) ; le relais la vérifie, garde la plus récente,
+coupe aussitôt la connexion des consoles retirées et les refuse ensuite
+(« console retirée de l'établissement »). Il la renvoie à chaque console
+qui se connecte, et la console qui porte le relais la lui redonne à son
+démarrage. Une console ne peut pas se retirer elle-même.
+
+**Plusieurs consoles sur un relais** (MULTI-5) : tant qu'elles ne
+partagent pas une séance, chacune ne touche qu'à la sienne.
+
+- Les commandes d'une console portent des numéros tirés au hasard (sous
+  2^52) : elle ne prend pas pour siennes les réponses faites à une autre.
+- Elle n'envoie la fin de séance qu'à un poste resté dans une séance
+  qu'elle a ouverte ; elle ignore le rendu ou la demande de fichier d'un
+  poste d'une autre séance.
+- Elle n'ouvre pas de séance dans une salle où un poste est dans la
+  séance d'une autre console ; sa tuile dit « Autre séance ».
+- Le relais garde le dernier état de chaque poste et le remet à une
+  console qui arrive (7.4).
+
+**Interface** : l'écran de premier lancement propose « Créer un
+établissement » ou « Rejoindre un établissement ». Dans Administrer, la
+carte « Consoles de l'établissement » (rôle établissement) liste les
+consoles connues : celle-ci, celles qu'elle a appairées, celles que le
+relais dit connectées et celles retirées, avec leurs rôles et leur état.
+Elle porte le choix des rôles, le code en grand avec le temps qui reste,
+l'adresse du relais et les saisies erronées, et « Retirer… » avec
+confirmation. Le journal consigne le code engendré ou annulé, la console
+appairée, retirée, et l'établissement rejoint.
+
+**Tests** (`cargo test`, 165, et une mesure ignorée par défaut) : code et
+échange (même code, autre code, message renvoyé dans l'autre sens),
+nom signé dans le certificat, liste des retraits signée et croissante ;
+recherche d'un relais pendant l'appairage seulement ; relais réel
+(appairage refusé sans code ouvert, mauvais code, appairage puis
+connexion, liste des consoles, retrait qui déconnecte puis refuse,
+dernier état d'un poste remis à une console qui arrive) ; console (code
+à usage unique, rôles accordés, clé remise au seul rôle établissement,
+trois saisies erronées, expiration, appairer et retirer réservés au
+détenteur de la clé, console rejointe retrouvée après un redémarrage,
+séance d'une autre console laissée de côté) ; de bout en bout, une
+seconde console rejoint l'établissement par le relais réel de la
+première, s'y joint, voit le poste dans la séance de l'autre sans
+pouvoir en ouvrir une dans sa salle, puis est retirée et refusée.
+
+**Limites**
+
+- Pas encore éprouvé avec deux vraies consoles sur deux postes : les
+  tests passent par le relais réel, sur ce poste.
+- Retirer une console qui détient la clé d'établissement ne l'empêche
+  pas de fabriquer d'autres membres ; seule une nouvelle clé l'écarterait
+  (question ouverte, SPEC.md 6.10).
+- Les postes ne connaissent pas la liste des retraits : ils s'en
+  remettent au relais, qui leur désigne d'ailleurs la console émettrice
+  de chaque commande. La leur donner ne protégerait de rien tant que le
+  relais n'est pas tenu à l'écart (chiffrement de bout en bout, SPEC.md
+  6.10).
+- Une console jointe dépend de celle qui porte le relais : fermée, plus
+  de relais (relais d'établissement, étape 12).
+- Le relais remet les rendus et les morceaux de fichier d'un poste à
+  toutes les consoles ; seule celle de la séance les garde.
+- Deux appairages ouverts sur un même réseau : la nouvelle console essaie
+  chaque relais qui répond, et un essai sur le mauvais compte comme une
+  saisie erronée sur celui-ci.
 
 ## 7. Déploiement et relais
 
@@ -1952,7 +2134,16 @@ avec ce que celui-ci laissait « à reprendre » :
   connexion, sans annonce de départ.
 - La console qui l'embarque s'y attache directement
   (`Relay::attach_console`) et reçoit les mêmes trames qu'une console
-  distante, sans passer par le réseau.
+  distante, sans passer par le réseau. Une console appairée s'y connecte
+  par le réseau (6.4).
+- Il garde le dernier état annoncé par chaque poste et le remet, après
+  la liste des postes, à une console qui arrive : une console jointe
+  sait aussitôt quels postes sont dans une séance.
+- Il garde la configuration de l'établissement la plus récente, signée
+  par sa clé, la remet à chaque console qui arrive, et remet à la
+  console qui l'embarque les demandes de modification des autres (7.6).
+- Il dit aux consoles lesquelles sont connectées, avec leur nom et leurs
+  rôles lus dans leur certificat, à chaque arrivée ou départ.
 
 **Découverte** (`crates/surveo-net/src/discovery.rs`, DECOUV-1) : l'agent
 essaie le dernier relais joint (`relais.json`), puis les adresses que la
@@ -1992,8 +2183,9 @@ dernière fois (SPEC.md, 7.9).
 
 **Règles couvertes** : MAJ-1 pour les agents, MAJ-2 à MAJ-8 ; critères
 6, 7, 9 et 10 du chapitre 7 de SPEC.md. Hors de la tranche : la mise à
-jour des consoles (MAJ-1, tranche 6) et le mode déployé par
-l'établissement (MODE-1, étape 9).
+jour des consoles (MAJ-1, étape 9) et le mode déployé par
+l'établissement (MODE-1, étape 12). Depuis la tranche 6, seule la
+console qui porte le relais propose les mises à jour (RELAIS-7).
 
 **Clé du projet et versions signées** (`crates/surveo-identity`,
 `release.rs`) : chaque programme livré est décrit par un texte JSON
@@ -2116,7 +2308,7 @@ dans la seconde et le poste revient en 0.5.1.
 
 - Windows : le remplacement de l'exécutable en cours et la relance n'ont
   pas encore été éprouvés sur un vrai poste Windows.
-- La console ne se met pas à jour elle-même (tranche 6). Une mise à jour
+- La console ne se met pas à jour elle-même (étape 9). Une mise à jour
   ne remplace que l'exécutable de l'agent : une version qui aurait
   besoin d'un autre fichier (une autre `WebView2Loader.dll`) devrait le
   livrer autrement.
@@ -2124,11 +2316,122 @@ dans la seconde et le poste revient en 0.5.1.
   une nouvelle clé publique et réinstaller les agents à la main. Elle
   est à sauvegarder hors de ce poste. Volée, elle permettrait de signer
   du code pour tous les postes : à garder hors ligne quand la diffusion
-  sera publique (étape 9).
+  sera publique (étape 12).
 - Un agent 0.4 ne sait pas se mettre à jour : passer à la 0.5 demande
   d'arrêter l'agent en cours sur chaque poste, puis de lancer le nouveau
   (LISEZMOI).
 
+
+### 7.6 Reconfiguration d'une salle
+
+Septième tranche de la phase 4. Version 0.7.0, protocole 7 : une console
+0.6 et une console 0.7 se refusent ; les agents 0.5 et 0.6 se mettent à
+jour par la console 0.7 (7.5).
+
+**Règles couvertes** : RECONF-4 à RECONF-8 pour les salles, les plans
+et les listes communes, entre consoles ; SALLE-2 d'une console à
+l'autre. Hors de la tranche : la configuration de poste poussée aux
+agents et le changement de relais (RECONF-1 à RECONF-3, étape 12),
+plusieurs consoles sur une séance (MULTI-1 à MULTI-4, étape 8), la mise
+à jour des consoles (étape 9). Le découpage est consigné dans les
+décisions (Architecture, SPEC.md 7.9).
+
+**Configuration signée** (`crates/surveo-identity`, `SignedConfig`) :
+{format, établissement, numéro, contenu}, signée en Ed25519 par la clé
+d'établissement après l'étiquette `surveo-config-v1`. Le contenu est un
+texte JSON, signé tel quel, comme une version (7.5) : un champ qu'y
+ajouterait une version future ne l'invalide pas. Le numéro croît à
+chaque modification ; relais et consoles gardent la plus récente.
+
+**Contenu** (`apps/console/src/engine/config.rs`) : les salles, avec
+pour chaque poste son numéro, son libellé, sa place et la version de
+son agent (MAJ-8), et les listes communes de sites et d'applications.
+Les listes de l'enseignant (`listes.json`) restent hors de la
+configuration : elles le suivent, lui (WEB-4).
+
+**Console qui porte le relais** : elle seule modifie la configuration.
+À chaque changement, elle la signe sous le numéro suivant, l'enregistre
+(`configuration.json`) et la donne au relais (`FromConsole::Config`) ;
+elle la lui redonne en s'y attachant. Elle seule numérote un poste
+nouveau et range son libellé et sa version : les postes ont le même
+numéro sur toutes les consoles. Une console d'une version précédente
+reprend au premier démarrage ses salles (`salles.json`) dans la
+configuration numéro 1 ; `salles.json` n'est plus lu ensuite.
+
+**Relais** (`crates/surveo-relay-core`) : il vérifie la signature,
+garde la configuration la plus récente, la remet à toutes les consoles
+(`ToConsole::Config`) et à chaque console qui arrive, après la liste des
+retraits. La console qui l'embarque (`attach_console`) tient la
+configuration : il lui remet les demandes des autres
+(`FromConsole::Edit` → `ToConsole::Edit`, avec le nom et les rôles lus
+dans le certificat de la demandeuse), et ne remet une réponse
+(`FromConsole::Edited` → `ToConsole::Edited`) que si elle vient d'elle.
+Sans elle, il répond lui-même « La console qui tient la configuration
+de l'établissement n'est pas connectée. »
+
+**Console jointe** : elle garde la configuration la plus récente qu'elle
+reçoit, si elle est signée par l'établissement, et la retrouve à son
+redémarrage ; l'appairage la lui remet déjà (6.4). Chaque geste sur un
+plan devient une demande (`ConfigEdit` : créer une salle, changer la
+taille d'un plan, placer ou retirer un poste, enregistrer ou supprimer
+une liste commune). Elle la vérifie d'abord sur une copie, pour dire
+aussitôt une erreur (« Place hors du plan », « Une salle porte déjà ce
+nom »), puis l'envoie ; rien ne change chez elle avant la nouvelle
+configuration. Une salle qu'elle a demandée est choisie dès qu'elle
+arrive ; son identifiant est tiré par la demandeuse. Un refus revient
+en retour d'action (« Le poste n'a pas été déplacé », avec le motif).
+
+**Rôles** (RECONF-7) : la console qui porte le relais vérifie chaque
+demande avec les rôles du certificat de la demandeuse (`ConfigEdit::right`
+: placer, enseignant ; salles et plans, technicien ; listes communes,
+établissement), et la console qui demande les vérifie aussi pour
+répondre sans attendre. Sans le rôle technicien, l'interface n'offre ni
+« Nouvelle salle… » ni « Plan » (ROLE-3).
+
+**Journal** (RECONF-5) : la console qui porte le relais consigne la
+création d'une salle, la taille d'un plan et les listes communes, au nom
+de la console qui l'a demandé (« Salle créée (4 × 3) », C102,
+M. Petit). Placer un poste n'y entre pas.
+
+**Interface** : les fenêtres de filtrage web, d'applications interdites
+et du mode examen proposent les listes communes sous « De
+l'établissement », à côté de « Mes listes » ; avec le rôle
+établissement, « Liste commune » s'y coche à l'enregistrement, et une
+liste commune s'y supprime « pour tout l'établissement ». La carte
+« Cette console » d'Administrer dit quelle version de la configuration
+elle a, et si elle la tient.
+
+**Tests** (`cargo test`, 174, et une mesure ignorée par défaut) :
+configuration signée (contenu, numéro ou établissement retouchés) ;
+relais réel (configuration plus ancienne ou d'un autre établissement
+écartée, la plus récente remise à une console qui arrive, demande
+remise à la console qui porte le relais avec le nom et les rôles de la
+demandeuse, réponse qui ne vient que d'elle) ; console (postes numérotés
+par la seule console qui porte le relais, chaque changement signé sous
+le numéro suivant, configuration plus ancienne ou étrangère écartée,
+retrouvée après un redémarrage ; demande d'une console jointe, erreurs
+dites sans attendre, rôle vérifié par la console qui porte le relais,
+refus rendu à l'enseignant, rien sans liaison ; salle créée par un
+technicien, consignée à son nom et choisie à son arrivée ; listes
+communes ; salles d'une version précédente reprises) ; de bout en bout,
+une console technicien jointe au relais réel voit le poste sous le même
+numéro, le place, crée une salle, et les deux consoles finissent avec
+la même configuration.
+
+**Limites**
+
+- Pas encore éprouvé avec deux vraies consoles sur deux postes.
+- Fermée, la console qui porte le relais n'emporte pas seulement le
+  relais : plus personne ne modifie les plans. Avec un relais
+  d'établissement autonome (étape 12), il faudra désigner qui tient la
+  configuration (question ouverte, SPEC.md 7.10).
+- Pas encore de renommage ni de suppression d'une salle, ni de poste
+  changé de salle : la salle d'un poste vient de son paquet.
+- Les postes ne reçoivent pas la configuration : ils n'en ont pas
+  besoin tant que le relais est dans la console (étape 12).
+- Le journal d'audit reste propre à chaque console : une modification
+  demandée par une console jointe est consignée chez celle qui porte le
+  relais.
 
 ## 9. Interface et ergonomie
 

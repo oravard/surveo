@@ -15,8 +15,10 @@ quand il le faut.
 > classe (écran en pause, filtrage web, applications interdites, mode
 > examen), la pédagogie (modèles de TP, suivi des étapes, rendus,
 > distribution de fichiers, sondages), la communication (messages,
-> conversation, demande d'aide, diffusion d'écran) et les mises à jour
-> des postes par la console, signées par le projet.
+> conversation, demande d'aide, diffusion d'écran), les mises à jour
+> des postes par la console, signées par le projet, l'appairage
+> d'autres consoles par un code, et les salles, plans et listes communes
+> partagés par toutes les consoles de l'établissement.
 
 ## Principes
 

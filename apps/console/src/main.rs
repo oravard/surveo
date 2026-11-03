@@ -1,5 +1,7 @@
 //! Console Surveo de l'enseignant (SPEC.md, chap. 1 à 4 et 9), avec le
 //! relais intégré (RELAIS-1 : relais dans la classe, sans aucun serveur).
+//! Une console appairée se joint au relais de l'établissement au lieu
+//! d'activer le sien (RELAIS-7).
 //!
 //! Usage : surveo-console [--dossier DOSSIER] [--mises-a-jour DOSSIER]
 //!
@@ -21,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use surveo_console::engine::{load_packages, Engine, CONSOLE_VERSION};
+use surveo_console::remote;
 use surveo_console::library::{Attachment, Model, PollModel};
 use surveo_console::store::{Pos, Store, Zone};
 use surveo_console::view::{ConsoleView, RelayView, Thumb};
@@ -28,7 +31,7 @@ use surveo_console::now_ms;
 use surveo_identity::save_json;
 use surveo_platform::capture::{self, Capture, CaptureEvent, CaptureOptions, Crop, CropHandle};
 use surveo_platform::Component;
-use surveo_protocol::{decode_console_frame, BinKind, MemberId, ToConsole, WebPolicy, DISCOVERY_PORT, RELAY_PORT};
+use surveo_protocol::{decode_console_frame, BinKind, MemberId, Right, ToConsole, WebPolicy, DISCOVERY_PORT, RELAY_PORT};
 use surveo_platform::files::open_path;
 use surveo_relay_core::{Frame, Relay, RelayConfig};
 use tauri::{Emitter, Manager};
@@ -154,6 +157,36 @@ fn create_establishment(app: tauri::AppHandle, etab_name: String, teacher: Strin
     Ok(())
 }
 
+/// Rejoint un établissement par un code d'appairage (PAIR-2, PAIR-8),
+/// puis se joint à son relais (RELAIS-7).
+#[tauri::command]
+async fn join_establishment(app: tauri::AppHandle, code: String, teacher: String, address: Option<String>) -> Res<()> {
+    let (grant, secret, relay) = remote::pair(&code, &teacher, address.as_deref(), CONSOLE_VERSION, DISCOVERY_PORT).await.map_err(|e| format!("{e:#}"))?;
+    act(&app, |e, now| e.join_establishment(grant, secret, &teacher, &relay, now))?;
+    start_client(app);
+    Ok(())
+}
+
+// --- Consoles de l'établissement (SPEC.md, 6.5) : rôle établissement.
+
+#[tauri::command]
+fn start_pairing(app: tauri::AppHandle, rights: Vec<Right>) -> Res<()> {
+    act(&app, |e, now| e.start_pairing(&rights, now).map(|_| ()))
+}
+
+#[tauri::command]
+fn cancel_pairing(app: tauri::AppHandle) -> Res<()> {
+    act(&app, |e, _| {
+        e.cancel_pairing();
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn revoke_console(app: tauri::AppHandle, member: MemberId) -> Res<()> {
+    act(&app, |e, now| e.revoke_console(&member, now))
+}
+
 #[tauri::command]
 fn create_room(app: tauri::AppHandle, name: String, cols: u8, rows: u8) -> Res<()> {
     act(&app, |e, _| e.create_room(&name, cols, rows).map(|_| ()))
@@ -241,27 +274,35 @@ fn close_app(app: tauri::AppHandle, member: MemberId, id: String) -> Res<()> {
     act(&app, |e, now| e.close_app(&member, &id, now))
 }
 
+/// Liste de sites de l'enseignant, ou liste commune de l'établissement
+/// (`common`, rôle établissement, RECONF-8).
 #[tauri::command]
-fn save_site_list(app: tauri::AppHandle, name: String, sites: Vec<String>) -> Res<()> {
-    act(&app, |e, _| e.save_site_list(&name, &sites))
+fn save_site_list(app: tauri::AppHandle, name: String, sites: Vec<String>, common: Option<bool>) -> Res<()> {
+    act(&app, |e, _| if common == Some(true) { e.save_common_site_list(&name, &sites) } else { e.save_site_list(&name, &sites) })
 }
 
 #[tauri::command]
-fn delete_site_list(app: tauri::AppHandle, name: String) -> Res<()> {
+fn delete_site_list(app: tauri::AppHandle, name: String, common: Option<bool>) -> Res<()> {
     act(&app, |e, _| {
+        if common == Some(true) {
+            return e.delete_common_site_list(&name);
+        }
         e.delete_site_list(&name);
         Ok(())
     })
 }
 
 #[tauri::command]
-fn save_app_list(app: tauri::AppHandle, name: String, apps: Vec<String>) -> Res<()> {
-    act(&app, |e, _| e.save_app_list(&name, &apps))
+fn save_app_list(app: tauri::AppHandle, name: String, apps: Vec<String>, common: Option<bool>) -> Res<()> {
+    act(&app, |e, _| if common == Some(true) { e.save_common_app_list(&name, &apps) } else { e.save_app_list(&name, &apps) })
 }
 
 #[tauri::command]
-fn delete_app_list(app: tauri::AppHandle, name: String) -> Res<()> {
+fn delete_app_list(app: tauri::AppHandle, name: String, common: Option<bool>) -> Res<()> {
     act(&app, |e, _| {
+        if common == Some(true) {
+            return e.delete_common_app_list(&name);
+        }
         e.delete_app_list(&name);
         Ok(())
     })
@@ -502,16 +543,17 @@ fn package_file_name() -> &'static str {
 /// Démarre le relais intégré et y attache la console.
 fn start_relay(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let Some((identity, trust, console, rights)) = app.state::<Shared>().engine.lock().unwrap().relay_identity() else { return };
-        let cfg = RelayConfig { identity, trust, port: RELAY_PORT, discovery: Some(DISCOVERY_PORT) };
+        let Some(setup) = app.state::<Shared>().engine.lock().unwrap().relay_setup() else { return };
+        let cfg = RelayConfig { identity: setup.relay, trust: setup.trust, port: RELAY_PORT, discovery: Some(DISCOVERY_PORT), revocations: setup.revocations };
         match Relay::start(cfg).await {
             Ok(relay) => {
-                let local = relay.attach_console(&console, &rights);
+                let local = relay.attach_console(&setup.console, &setup.name, &setup.rights);
                 {
                     let shared = app.state::<Shared>();
                     let mut e = shared.engine.lock().unwrap();
                     e.relay = RelayView {
                         running: true,
+                        joined: None,
                         port: relay.port(),
                         addresses: surveo_net::discovery::local_addresses().iter().map(|a| a.to_string()).collect(),
                         discovery_error: relay.discovery_error().map(Into::into),
@@ -523,44 +565,7 @@ fn start_relay(app: tauri::AppHandle) {
                 publish(&app);
                 let mut frames = local.frames;
                 while let Some(f) = frames.recv().await {
-                    match f {
-                        Frame::Text(t) => match serde_json::from_str::<ToConsole>(&t) {
-                            Ok(m) => {
-                                app.state::<Shared>().engine.lock().unwrap().handle(m, now_ms());
-                                publish(&app);
-                            }
-                            Err(e) => log::debug!("message du relais illisible : {e}"),
-                        },
-                        Frame::Binary(b) => match decode_console_frame(&b) {
-                            Some((BinKind::Thumbnail, member, jpeg)) => {
-                                let data = base64::engine::general_purpose::STANDARD.encode(jpeg);
-                                let _ = app.emit("thumb", Thumb { member: member.into(), data });
-                            }
-                            // Morceau d'un rendu (RENDU-1).
-                            Some((BinKind::Chunk, member, payload)) => {
-                                app.state::<Shared>().engine.lock().unwrap().handle_chunk(member, payload, now_ms());
-                                publish(&app);
-                            }
-                            // Écran d'un poste diffusé à la classe (DIFF-3) : réémis
-                            // vers les autres postes, montré dans l'aperçu, et sa
-                            // tuile garde une miniature par seconde.
-                            Some((BinKind::Cast, member, payload)) => {
-                                let shared = app.state::<Shared>();
-                                let jpeg = shared.engine.lock().unwrap().station_cast_frame(member, payload).map(<[u8]>::to_vec);
-                                if let Some(jpeg) = jpeg {
-                                    let due = shared.share_thumbs.lock().unwrap().get(member).is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
-                                    if due {
-                                        shared.share_thumbs.lock().unwrap().insert(member.to_string(), Instant::now());
-                                        let data = base64::engine::general_purpose::STANDARD.encode(&jpeg);
-                                        let _ = app.emit("thumb", Thumb { member: member.into(), data });
-                                    }
-                                    *shared.preview.lock().unwrap() = Some(jpeg);
-                                    let _ = app.emit("cast-frame", ());
-                                }
-                            }
-                            None => {}
-                        },
-                    }
+                    on_frame(&app, f);
                 }
             }
             Err(e) => {
@@ -570,6 +575,87 @@ fn start_relay(app: tauri::AppHandle) {
             }
         }
     });
+}
+
+/// Console appairée : se joint au relais de l'établissement et s'y
+/// reconnecte quand la liaison se perd (RELAIS-7).
+fn start_client(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut backoff = Duration::from_secs(1);
+        loop {
+            let Some((me, trust, known)) = app.state::<Shared>().engine.lock().unwrap().client_identity() else { return };
+            match remote::connect(&me, &trust, &known, DISCOVERY_PORT).await {
+                Ok((ws, addr)) => {
+                    log::info!("jointe au relais de l'établissement {addr}");
+                    backoff = Duration::from_secs(1);
+                    let (link, mut frames) = remote::link(ws);
+                    app.state::<Shared>().engine.lock().unwrap().relay_joined(&addr, Box::new(link));
+                    publish(&app);
+                    while let Some(f) = frames.recv().await {
+                        on_frame(&app, f);
+                    }
+                    log::info!("liaison au relais {addr} perdue");
+                    app.state::<Shared>().engine.lock().unwrap().relay_lost(None);
+                }
+                Err(e) => {
+                    let reason = match e.downcast_ref::<surveo_net::Refused>() {
+                        Some(r) => r.0.clone(),
+                        None => format!("{e:#}"),
+                    };
+                    app.state::<Shared>().engine.lock().unwrap().relay_lost(Some(reason));
+                    publish(&app);
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(Duration::from_secs(10));
+                    continue;
+                }
+            }
+            publish(&app);
+            sync_cast(&app);
+        }
+    });
+}
+
+/// Trame du relais, intégré ou joint : message au moteur, miniature,
+/// morceau de rendu ou image d'un écran diffusé.
+fn on_frame(app: &tauri::AppHandle, f: Frame) {
+    match f {
+        Frame::Text(t) => match serde_json::from_str::<ToConsole>(&t) {
+            Ok(m) => {
+                app.state::<Shared>().engine.lock().unwrap().handle(m, now_ms());
+                publish(app);
+            }
+            Err(e) => log::debug!("message du relais illisible : {e}"),
+        },
+        Frame::Binary(b) => match decode_console_frame(&b) {
+            Some((BinKind::Thumbnail, member, jpeg)) => {
+                let data = base64::engine::general_purpose::STANDARD.encode(jpeg);
+                let _ = app.emit("thumb", Thumb { member: member.into(), data });
+            }
+            // Morceau d'un rendu (RENDU-1).
+            Some((BinKind::Chunk, member, payload)) => {
+                app.state::<Shared>().engine.lock().unwrap().handle_chunk(member, payload, now_ms());
+                publish(app);
+            }
+            // Écran d'un poste diffusé à la classe (DIFF-3) : réémis vers les
+            // autres postes, montré dans l'aperçu, et sa tuile garde une
+            // miniature par seconde.
+            Some((BinKind::Cast, member, payload)) => {
+                let shared = app.state::<Shared>();
+                let jpeg = shared.engine.lock().unwrap().station_cast_frame(member, payload).map(<[u8]>::to_vec);
+                if let Some(jpeg) = jpeg {
+                    let due = shared.share_thumbs.lock().unwrap().get(member).is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
+                    if due {
+                        shared.share_thumbs.lock().unwrap().insert(member.to_string(), Instant::now());
+                        let data = base64::engine::general_purpose::STANDARD.encode(&jpeg);
+                        let _ = app.emit("thumb", Thumb { member: member.into(), data });
+                    }
+                    *shared.preview.lock().unwrap() = Some(jpeg);
+                    let _ = app.emit("cast-frame", ());
+                }
+            }
+            None => {}
+        },
+    }
 }
 
 fn main() {
@@ -597,7 +683,7 @@ fn main() {
         log::info!("{} version(s) de l'agent livrée(s) avec la console ({})", packages.len(), dir.display());
         engine.set_packages(packages, problems);
     }
-    let set_up = engine.is_set_up();
+    let (set_up, hosts) = (engine.is_set_up(), engine.hosts_relay());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Shared {
@@ -618,8 +704,10 @@ fn main() {
             }
         })
         .setup(move |app| {
-            if set_up {
-                start_relay(app.handle().clone());
+            match (set_up, hosts) {
+                (true, true) => start_relay(app.handle().clone()),
+                (true, false) => start_client(app.handle().clone()),
+                _ => {}
             }
             // Une diffusion reprise avec la séance repart (DIFF-1).
             sync_cast(app.handle());
@@ -641,6 +729,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             state,
             create_establishment,
+            join_establishment,
+            start_pairing,
+            cancel_pairing,
+            revoke_console,
             create_room,
             select_room,
             resize_room,

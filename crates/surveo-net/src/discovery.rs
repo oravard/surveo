@@ -7,10 +7,17 @@
 //! indication ; la confiance vient ensuite de l'authentification
 //! (DECOUV-2).
 
+//!
+//! Une console qui rejoint un établissement ne connaît pas encore son
+//! identifiant : elle cherche un relais qui attend un appairage
+//! ([`search_pairing`], PAIR-8), et seul un tel relais lui répond.
+
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
 
@@ -19,6 +26,9 @@ use tokio::net::UdpSocket;
 enum Datagram {
     /// Poste → réseau local.
     Recherche { v: u16, etab: String },
+    /// Nouvelle console → réseau local : un relais attend-il un
+    /// appairage ?
+    Appairage { v: u16 },
     /// Relais → poste.
     Relais { v: u16, etab: String, port: u16 },
 }
@@ -27,9 +37,18 @@ enum Datagram {
 /// leurs adresses (adresse du répondant, port annoncé). `port` vaut
 /// [`DISCOVERY_PORT`](surveo_protocol::DISCOVERY_PORT) hors des tests.
 pub async fn search(etab: &str, wait: Duration, port: u16) -> Result<Vec<SocketAddr>> {
+    ask(&Datagram::Recherche { v: 1, etab: etab.into() }, Some(etab), wait, port).await
+}
+
+/// Cherche les relais qui attendent un appairage (PAIR-8).
+pub async fn search_pairing(wait: Duration, port: u16) -> Result<Vec<SocketAddr>> {
+    ask(&Datagram::Appairage { v: 1 }, None, wait, port).await
+}
+
+async fn ask(question: &Datagram, etab: Option<&str>, wait: Duration, port: u16) -> Result<Vec<SocketAddr>> {
     let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.context("recherche du relais")?;
     sock.set_broadcast(true)?;
-    let msg = serde_json::to_vec(&Datagram::Recherche { v: 1, etab: etab.into() })?;
+    let msg = serde_json::to_vec(question)?;
     for dest in destinations() {
         let _ = sock.send_to(&msg, (dest, port)).await;
     }
@@ -38,7 +57,7 @@ pub async fn search(etab: &str, wait: Duration, port: u16) -> Result<Vec<SocketA
     let deadline = tokio::time::Instant::now() + wait;
     while let Ok(Ok((n, from))) = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await {
         if let Ok(Datagram::Relais { etab: e, port, .. }) = serde_json::from_slice(&buf[..n]) {
-            if e == etab {
+            if etab.is_none_or(|etab| e == etab) {
                 found.insert(SocketAddr::new(from.ip(), port));
             }
         }
@@ -63,9 +82,10 @@ fn destinations() -> BTreeSet<Ipv4Addr> {
 }
 
 /// Côté relais : répond aux recherches des postes de l'établissement, sur
-/// le port UDP `port`. Échoue si ce port est déjà pris (un autre relais
+/// le port UDP `port`, et à celles d'une nouvelle console tant que
+/// `pairing` est vrai. Échoue si ce port est déjà pris (un autre relais
 /// sur ce poste).
-pub async fn respond(etab: String, relay_port: u16, port: u16) -> Result<tokio::task::JoinHandle<()>> {
+pub async fn respond(etab: String, relay_port: u16, port: u16, pairing: Arc<AtomicBool>) -> Result<tokio::task::JoinHandle<()>> {
     let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))
         .await
         .with_context(|| format!("écoute des recherches sur le port UDP {port}"))?;
@@ -74,10 +94,13 @@ pub async fn respond(etab: String, relay_port: u16, port: u16) -> Result<tokio::
         let mut buf = [0u8; 512];
         loop {
             let Ok((n, from)) = sock.recv_from(&mut buf).await else { continue };
-            if let Ok(Datagram::Recherche { etab: e, .. }) = serde_json::from_slice(&buf[..n]) {
-                if e == etab {
-                    let _ = sock.send_to(&reply, from).await;
-                }
+            let answer = match serde_json::from_slice(&buf[..n]) {
+                Ok(Datagram::Recherche { etab: e, .. }) => e == etab,
+                Ok(Datagram::Appairage { .. }) => pairing.load(Ordering::Relaxed),
+                _ => false,
+            };
+            if answer {
+                let _ = sock.send_to(&reply, from).await;
             }
         }
     }))
@@ -109,11 +132,18 @@ mod tests {
     async fn a_relay_answers_only_its_establishment() {
         // Port de test, pour ne pas gêner un relais en fonctionnement.
         let port = 47900;
-        let task = respond("lycee-a".into(), 5555, port).await.unwrap();
+        let pairing = Arc::new(AtomicBool::new(false));
+        let task = respond("lycee-a".into(), 5555, port, pairing.clone()).await.unwrap();
         let found = search("lycee-a", Duration::from_millis(400), port).await.unwrap();
         assert!(found.iter().any(|a| a.port() == 5555), "{found:?}");
         let none = search("lycee-b", Duration::from_millis(300), port).await.unwrap();
         assert!(none.is_empty());
+
+        // Une nouvelle console ne le trouve que pendant un appairage.
+        assert!(search_pairing(Duration::from_millis(300), port).await.unwrap().is_empty());
+        pairing.store(true, Ordering::Relaxed);
+        let found = search_pairing(Duration::from_millis(400), port).await.unwrap();
+        assert!(found.iter().any(|a| a.port() == 5555), "{found:?}");
         task.abort();
     }
 }

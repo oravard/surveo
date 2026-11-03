@@ -51,7 +51,9 @@
       ? 'Éteint'
       : station.state === 'in_session'
         ? 'Dans la séance'
-        : station.outdated
+        : station.state === 'elsewhere'
+          ? 'Autre séance'
+          : station.outdated
           ? 'À mettre à jour'
           : inSession
             ? 'Hors séance'

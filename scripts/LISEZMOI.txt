@@ -1,7 +1,7 @@
-Surveo {VERSION} — version d'essai « mises à jour et confiance »
-=================================================================
+Surveo {VERSION} — version d'essai « configuration partagée »
+==============================================================
 
-Cette version contient les cinq premières tranches de Surveo :
+Cette version contient les sept premières tranches de Surveo :
   - la console de l'enseignant, avec son relais intégré (aucun serveur) ;
   - l'agent des postes élèves ;
   - le plan de la salle, les miniatures des écrans, l'ouverture, la
@@ -16,15 +16,22 @@ Cette version contient les cinq premières tranches de Surveo :
     demande d'aide, diffusion d'écran ;
   - les mises à jour des postes par la console, signées par le projet
     Surveo, et l'espace « Administrer » : versions des postes, réglage
-    des mises à jour, journal d'audit.
+    des mises à jour, journal d'audit ;
+  - l'appairage d'autres consoles par un code, leur retrait, et la
+    console jointe au relais d'une autre ;
+  - la configuration partagée : toutes les consoles de l'établissement
+    voient les mêmes salles, les mêmes plans et les mêmes numéros de
+    poste, et les listes communes de sites et d'applications.
 
-C'est la première version qui met les postes à jour toute seule. Elle
-s'installe donc à la main une dernière fois, sur la console et sur tous
-les postes (voir 2., « Remplacer un agent déjà installé »). Ensuite, il
-suffira d'installer une nouvelle console : elle mettra à jour les postes
-d'elle-même. Un agent 0.4 est refusé par cette console (« version
-incompatible »). Les salles, les postes et leur place sur le plan, les
-listes et la bibliothèque sont gardés.
+Passer de la 0.5 ou de la 0.6 à cette version : installez seulement la
+nouvelle console, avec son dossier mises-a-jour, à la place de
+l'ancienne. Les postes se mettent à jour d'eux-mêmes, hors séance (voir
+3., « Mises à jour et administration »). Une console 0.6 et une console
+de cette version ne se parlent pas : installez la même version sur
+toutes les consoles. Les salles, les postes et leur place sur le plan,
+les listes et la bibliothèque sont gardés ; une console jointe reprend
+les salles de celle qui porte le relais. Un agent 0.4 reste refusé (« version
+incompatible ») : voir 2., « Remplacer un agent déjà installé ».
 
 Elle fonctionne sur un réseau local, sans Internet. Les exécutables ne
 sont pas encore signés en Authenticode ; les mises à jour, elles, sont
@@ -41,7 +48,9 @@ ne l'est pas.
   les agents qu'elle propose aux postes plus anciens.
 
   - Au premier lancement, créez l'établissement (un nom, et votre nom
-    tel que les élèves le verront).
+    tel que les élèves le verront). Sur une seconde console, choisissez
+    plutôt « Rejoindre un établissement » (voir 3., « Plusieurs
+    consoles »).
   - Créez la salle (nom, places par rangée, rangées).
   - « Paquet d'installation » : enregistrez le fichier
     surveo-rattachement.json. C'est lui qui rattache les postes à votre
@@ -202,9 +211,41 @@ ne l'est pas.
   - Le journal d'audit consigne les séances, les restrictions, les
     paquets d'installation et les mises à jour ; « Exporter… » l'enregistre
     pour un tableur.
-  Pour l'essayer dès cette version, il faudra une version suivante de la
-  console : celle-ci ne peut mettre à jour que des agents plus anciens
-  qu'elle, à partir de cette version.
+  Pour l'essayer : des postes en 0.5 ou 0.6 et cette console. Ils
+  passent en {VERSION} d'eux-mêmes, hors séance.
+
+  Plusieurs consoles (une seule porte le relais, celle qui a créé
+  l'établissement ; les autres s'y joignent) :
+  - Sur la première console, « Administrer » > « Consoles de
+    l'établissement » : cochez les rôles à accorder (enseignant seul par
+    défaut), puis « Appairer une console… ». Un code s'affiche, comme
+    K7QM-4TZP, valable dix minutes pour une seule console.
+  - Sur la seconde console, au premier lancement : « Rejoindre un
+    établissement », le code et votre nom. Sur le même réseau, elle
+    trouve la première seule ; sinon, indiquez l'adresse affichée à côté
+    du code. Trois codes erronés annulent le code.
+  - La seconde console se joint au relais de la première (panneau :
+    « Relais de l'établissement ») et voit les postes. Elle ne peut pas
+    ouvrir de séance dans une salle où la première en conduit une : ses
+    tuiles disent « Autre séance ».
+  - Salles et plans sont ceux de l'établissement : tenus par la console
+    qui porte le relais, ils sont les mêmes sur toutes les consoles,
+    avec les mêmes numéros de poste. Une console jointe place les postes
+    sur le plan ; avec le rôle technicien, elle crée aussi des salles et
+    change la taille des plans. Sans le rôle technicien, « Nouvelle
+    salle… » et « Plan » n'apparaissent pas.
+  - Listes communes : une console du rôle établissement coche « Liste
+    commune » en enregistrant une liste de sites ou d'applications ;
+    toutes les consoles la proposent, sous « De l'établissement ».
+  - « Administrer » > « Cette console » dit quelle version de la
+    configuration elle a : la même sur toutes les consoles jointes.
+  - Le rôle établissement accordé par le code remet aussi la clé
+    d'établissement : la seconde console peut alors appairer, retirer et
+    préparer des paquets d'installation.
+  - « Retirer… » sur la première console : la seconde est aussitôt
+    déconnectée, puis refusée (« console retirée de l'établissement »).
+  - Pare-feu : seule la console qui porte le relais reçoit des
+    connexions ; les autres n'ont rien à ouvrir.
 
 
 4. Limites connues de cette version
@@ -212,10 +253,12 @@ ne l'est pas.
 
   - Postes de salle seulement (pas de poste personnel, pas de noms
     d'élèves) ; vue plan seulement.
-  - Une seule console par établissement, qui détient les trois rôles
-    (enseignant, technicien, établissement) ; l'appairage d'autres
-    consoles viendra avec la tranche suivante. La console ne se met pas
-    encore à jour elle-même : on installe la nouvelle à la main.
+  - Plusieurs consoles ne partagent pas encore une même séance. La
+    console qui porte le relais doit rester ouverte pour que les autres
+    voient les postes et modifient les plans. Les consoles ne se mettent pas encore à jour
+    elles-mêmes : on installe la nouvelle à la main sur chacune.
+  - Retirer une console qui a reçu le rôle établissement ne lui reprend
+    pas la clé d'établissement.
   - La console détient la clé de l'établissement et la bibliothèque des
     TP : la sauvegarder avec le dossier
       Windows : %LOCALAPPDATA%\Surveo\Console

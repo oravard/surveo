@@ -1,12 +1,14 @@
 <script lang="ts">
   // Espace Administrer (SPEC.md, ESPACE-1, ESPACE-3) : son contenu suit
   // les rôles de la console (ROLE-3). Technicien : postes de la salle,
-  // déploiement et mises à jour (7.2, 7.6). Établissement : journal
-  // d'audit (6.7, AUDITC-3).
+  // déploiement et mises à jour (7.2, 7.6). Établissement : consoles de
+  // l'établissement, appairage et retrait (6.5), journal d'audit (6.7,
+  // AUDITC-3).
   import { save } from '@tauri-apps/plugin-dialog';
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
   import type { Right } from '$shared/bindings/Right';
+  import Dialog from './Dialog.svelte';
   import { ui, call, toast, type DialogKind } from './store.svelte';
 
   let { show }: { show: (d: DialogKind) => void } = $props();
@@ -16,6 +18,32 @@
   const tech = $derived(rights.includes('technician'));
   const etab = $derived(rights.includes('establishment'));
   const upd = $derived(view.updates);
+  const cons = $derived(view.consoles);
+  const holdsKey = $derived(view.setup!.holds_key);
+
+  // Rôles accordés par le prochain code : enseignant seul par défaut
+  // (PAIR-3).
+  let grant = $state({ teacher: true, technician: false, establishment: false });
+  let revoking: { member: string; name: string } | null = $state(null);
+  const left = $derived(cons?.pairing ? Math.max(0, cons.pairing.expires_ms - ui.now) : 0);
+
+  function startPairing() {
+    const rights = (Object.keys(grant) as Right[]).filter((r) => grant[r]);
+    call('start_pairing', { rights });
+  }
+
+  async function revoke() {
+    if (revoking && (await call('revoke_console', { member: revoking.member }))) {
+      toast({ text: `${revoking.name} est retirée de l'établissement`, detail: 'Les postes ne lui obéissent plus.', warning: false });
+    }
+    revoking = null;
+  }
+
+  /** « 9:41 » restant. */
+  function mmss(ms: number): string {
+    const s = Math.ceil(ms / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
   const stations = $derived([...(view.room?.stations ?? [])].sort((a, b) => a.number.localeCompare(b.number)));
 
   const ROLE: Record<Right, string> = { teacher: 'Enseignant', technician: 'Technicien', establishment: 'Établissement' };
@@ -48,8 +76,69 @@
       <div class="chips">
         {#each rights as r}<span class="chip">{ROLE[r]}</span>{/each}
       </div>
-      <p class="note">Version <span class="mono">{view.setup?.version}</span>. Une console qui a créé l'établissement détient les trois rôles.</p>
+      <p class="note">
+        Version <span class="mono">{view.setup?.version}</span>.
+        {view.setup?.hosts_relay ? 'Elle porte le relais de l’établissement.' : 'Elle se joint au relais d’une autre console.'}
+        {holdsKey ? 'Elle détient la clé d’établissement.' : ''}
+      </p>
+      <!-- Configuration de l'établissement : salles, plans, listes communes (RECONF-6). -->
+      <p class="note">
+        {#if view.config.held_here}
+          Elle tient la configuration de l’établissement (salles, plans, listes communes), version <span class="mono">{view.config.serial}</span>.
+        {:else if view.config.serial}
+          Configuration de l’établissement reçue du relais, version <span class="mono">{view.config.serial}</span>.
+        {:else}
+          Configuration de l’établissement pas encore reçue.
+        {/if}
+      </p>
     </section>
+
+    {#if etab && cons}
+      <section class="card wide">
+        <h3><Icon name="lock" size={16} />Consoles de l'établissement<span class="role">Établissement</span></h3>
+        <table>
+          <thead><tr><th>Console</th><th>Rôles</th><th>Appairée</th><th>État</th><th></th></tr></thead>
+          <tbody>
+            {#each cons.consoles as c (c.member)}
+              <tr class:off={c.revoked || !c.connected}>
+                <td>{c.name}{c.me ? ' (cette console)' : ''}</td>
+                <td>{c.rights.map((r) => ROLE[r]).join(', ') || '—'}</td>
+                <td class="mono">{c.paired_at_ms ? when(c.paired_at_ms) : '—'}</td>
+                <td class:warn={c.revoked}>{c.revoked ? 'Retirée' : c.connected ? 'Connectée' : 'Non connectée'}</td>
+                <td class="act">
+                  {#if holdsKey && !c.me && !c.revoked}
+                    <button type="button" class="btn ghost" onclick={() => (revoking = { member: c.member, name: c.name })}>Retirer…</button>
+                  {/if}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        {#if !holdsKey}
+          <p class="note">Cette console ne détient pas la clé d'établissement : elle ne peut ni appairer ni retirer une console.</p>
+        {:else if cons.pairing}
+          <div class="pairing">
+            <p>Saisissez ce code sur la nouvelle console, dans « Rejoindre un établissement » :</p>
+            <p class="mono pcode">{cons.pairing.code}</p>
+            <p class="note">
+              Rôles accordés : {cons.pairing.rights.map((r) => ROLE[r]).join(', ')}. Valable encore <span class="mono">{mmss(left)}</span>, pour une seule console.
+              {#if cons.pairing.addresses.length}Adresse du relais, si la console ne le trouve pas : {#each cons.pairing.addresses as a, i}<span class="mono">{a}</span>{i < cons.pairing.addresses.length - 1 ? ', ' : ''}{/each}.{/if}
+            </p>
+            {#if cons.pairing.failures}<p class="warn">{cons.pairing.failures} saisie{cons.pairing.failures > 1 ? 's' : ''} erronée{cons.pairing.failures > 1 ? 's' : ''} : le code est annulé à la troisième.</p>{/if}
+            <div><button type="button" class="btn" onclick={() => call('cancel_pairing')}>Annuler le code</button></div>
+          </div>
+        {:else}
+          <fieldset class="grant">
+            <legend>Rôles qu'accordera le code</legend>
+            <label><input type="checkbox" bind:checked={grant.teacher} />Enseignant</label>
+            <label><input type="checkbox" bind:checked={grant.technician} />Technicien</label>
+            <label><input type="checkbox" bind:checked={grant.establishment} />Établissement</label>
+          </fieldset>
+          {#if grant.establishment}<p class="warn">Le rôle établissement remet aussi la clé d'établissement à la nouvelle console : elle pourra appairer et retirer à son tour.</p>{/if}
+          <div><button type="button" class="btn primary" disabled={!grant.teacher && !grant.technician && !grant.establishment} onclick={startPairing}><Icon name="plus" />Appairer une console…</button></div>
+        {/if}
+      </section>
+    {/if}
 
     {#if tech && upd}
       <section class="card">
@@ -104,7 +193,11 @@
         {:else}
           <p class="note">Aucun poste dans cette salle pour l'instant.</p>
         {/if}
-        <div><button type="button" class="btn" disabled={!view.room} onclick={() => show('package')}><Icon name="file" />Paquet d'installation…</button></div>
+        {#if holdsKey}
+          <div><button type="button" class="btn" disabled={!view.room} onclick={() => show('package')}><Icon name="file" />Paquet d'installation…</button></div>
+        {:else}
+          <p class="note">Les paquets d'installation se préparent sur une console qui détient la clé d'établissement.</p>
+        {/if}
       </section>
     {/if}
 
@@ -124,6 +217,16 @@
     {/if}
   </div>
 </div>
+
+{#if revoking}
+  <Dialog title="Retirer {revoking.name} de l'établissement ?" onclose={() => (revoking = null)}>
+    <p>La console est déconnectée tout de suite, puis refusée : les postes n'exécutent plus ses demandes. Le retrait est consigné au journal d'audit.</p>
+    <div class="row">
+      <button type="button" class="btn ghost" onclick={() => (revoking = null)}>Annuler</button>
+      <button type="button" class="btn primary" onclick={revoke}>Retirer</button>
+    </div>
+  </Dialog>
+{/if}
 
 <style>
   .space {
@@ -153,4 +256,11 @@
   .audit { display: flex; flex-direction: column; max-height: 360px; overflow: auto; font-size: 14px; }
   .audit > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
   .at { color: var(--muted); font-size: 13px; }
+  td.act { text-align: right; padding: 2px 4px; }
+  .pairing { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 10px; padding: 12px; }
+  .pcode { font-size: 30px; font-weight: 700; letter-spacing: 0.12em; color: var(--accent); }
+  .grant { border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px; display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; margin: 0; }
+  .grant legend { color: var(--muted); font-size: 12.5px; padding: 0 4px; }
+  .grant label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .grant input { accent-color: var(--accent); }
 </style>

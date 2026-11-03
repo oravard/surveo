@@ -27,6 +27,10 @@ pub struct ConsoleView {
     pub alerts: Vec<Alert>,
     /// Listes de sites et d'applications de l'enseignant (WEB-4, APP-4).
     pub lists: Lists,
+    /// Listes communes de l'établissement, proposées à côté de celles de
+    /// l'enseignant (RECONF-8).
+    pub common_lists: Lists,
+    pub config: ConfigView,
     /// Modèles de TP et sondages de l'enseignant (MODELE-3, SONDAGE-6).
     pub library: Library,
     /// Dossier où sont rangés les rendus (RENDU-6).
@@ -34,9 +38,61 @@ pub struct ConsoleView {
     pub limits: Limits,
     /// Mises à jour des postes, pour le rôle technicien (MAJ-5, MAJ-8).
     pub updates: Option<UpdatesView>,
+    /// Consoles de l'établissement, pour le rôle établissement (PAIR-11).
+    pub consoles: Option<ConsolesView>,
     /// Journal d'audit, la plus récente d'abord, pour le rôle
     /// établissement (AUDIT-3).
     pub audit: Option<Vec<AuditView>>,
+}
+
+/// Configuration de l'établissement (RECONF-6).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct ConfigView {
+    /// Numéro de la version reçue ; zéro tant qu'aucune n'est arrivée.
+    #[ts(type = "number")]
+    pub serial: u64,
+    /// Cette console la tient : elle porte le relais.
+    pub held_here: bool,
+}
+
+/// Consoles de l'établissement et appairage en cours (SPEC.md, 6.5).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct ConsolesView {
+    /// Cette console détient la clé d'établissement : elle appaire et
+    /// retire (PAIR-10).
+    pub holds_key: bool,
+    pub pairing: Option<PairingView>,
+    pub consoles: Vec<ConsoleRow>,
+}
+
+/// Code d'appairage en attente (PAIR-7).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct PairingView {
+    pub code: String,
+    pub rights: Vec<Right>,
+    #[ts(type = "number")]
+    pub expires_ms: u64,
+    /// Adresses du relais, à saisir si la recherche ne le trouve pas.
+    pub addresses: Vec<String>,
+    pub failures: u32,
+}
+
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct ConsoleRow {
+    pub member: String,
+    pub name: String,
+    pub rights: Vec<Right>,
+    /// Cette console-ci.
+    pub me: bool,
+    pub connected: bool,
+    /// Appairée par cette console, à cette date.
+    #[ts(type = "number | null")]
+    pub paired_at_ms: Option<u64>,
+    pub revoked: bool,
 }
 
 /// Mises à jour des postes (SPEC.md, 7.6).
@@ -101,12 +157,21 @@ pub struct SetupView {
     /// (ROLE-3).
     pub rights: Vec<Right>,
     pub version: String,
+    /// Elle détient la clé d'établissement (PAIR-10).
+    pub holds_key: bool,
+    /// Elle porte le relais de l'établissement ; sinon elle se joint à
+    /// celui d'une autre console (RELAIS-7).
+    pub hosts_relay: bool,
 }
 
 #[derive(Serialize, Clone, Debug, Default, TS)]
 #[ts(export)]
 pub struct RelayView {
+    /// Relais intégré en marche.
     pub running: bool,
+    /// Console jointe : adresse du relais de l'établissement, tant qu'elle
+    /// y est reliée.
+    pub joined: Option<String>,
     pub port: u16,
     /// Adresses de ce poste sur le réseau local.
     pub addresses: Vec<String>,
@@ -143,6 +208,8 @@ pub enum StationState {
     /// Allumé, hors de la séance.
     On,
     InSession,
+    /// Dans la séance d'une autre console (MULTI-5).
+    Elsewhere,
 }
 
 #[derive(Serialize, Clone, Debug, TS)]

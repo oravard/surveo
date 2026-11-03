@@ -14,8 +14,10 @@ collect files, communicate with students, and take control when needed.
 > classroom control (paused screens, web filtering, blocked
 > applications, exam mode), teaching (lab templates, step tracking,
 > submissions, file distribution, polls), communication (messages,
-> chat, help requests, screen broadcasting) and updates of the student
-> computers through the console, signed by the project.
+> chat, help requests, screen broadcasting), updates of the student
+> computers through the console, signed by the project, pairing
+> further consoles with a code, and rooms, layouts and common lists
+> shared by every console of the school.
 
 ## Principles
 

@@ -4,7 +4,7 @@
   // (SEANCE-1, SEANCE-3, SEANCE-5).
   import Icon from '$shared/Icon.svelte';
   import { hhmm, duration } from '$shared/time';
-  import { ui, call, toast, type DialogKind } from './store.svelte';
+  import { ui, call, toast, hasRight, type DialogKind } from './store.svelte';
 
   let { show }: { show: (d: DialogKind) => void } = $props();
 
@@ -56,7 +56,8 @@
       {#each view.rooms as r (r.id)}
         <option value={r.id}>{r.name}</option>
       {/each}
-      <option value="__new">Nouvelle salle…</option>
+      <!-- Créer une salle relève du technicien (RECONF-7). -->
+      {#if hasRight('technician')}<option value="__new">Nouvelle salle…</option>{/if}
     </select>
   </label>
 

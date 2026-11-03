@@ -3,4 +3,4 @@
 /**
  * État d'un poste (SALLE-1).
  */
-export type StationState = "off" | "on" | "in_session";
+export type StationState = "off" | "on" | "in_session" | "elsewhere";

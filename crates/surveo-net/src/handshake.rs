@@ -14,14 +14,19 @@
 //! protocole, à partir de [`MIN_UPDATABLE_PROTOCOL`], est accepté pour sa
 //! seule mise à jour ; un poste plus récent que le relais est refusé. Cet
 //! échange garde donc sa forme d'une version à l'autre.
+//!
+//! Une nouvelle console, qui n'a pas encore de certificat, répond au défi
+//! par une demande d'appairage (IMPL.md, 6.4) : le relais la remet à la
+//! console qui attend un appairage ([`Incoming::Pairing`], [`pair`]).
 
 use crate::tls::{self, EKM_LABEL};
 use crate::{recv_json, send_json, ClientWs, Refused, ServerWs};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use surveo_identity::pairing::{Exchange, PairGrant, PairRequest};
 use surveo_identity::{new_nonce, verify_hex, Credential, Identity, Role, Trust, Verified};
-use surveo_protocol::{AgentInfo, MIN_UPDATABLE_PROTOCOL, PROTOCOL_VERSION};
+use surveo_protocol::{AgentInfo, PairStep, MIN_UPDATABLE_PROTOCOL, PROTOCOL_VERSION};
 use tokio::net::TcpStream;
 
 /// Délai d'établissement d'une connexion TCP.
@@ -43,7 +48,14 @@ enum Handshake {
     },
     AuthOk { sig: String },
     Denied { reason: String },
+    /// Nouvelle console : demande d'appairage, à la place de `Auth`.
+    Pair { v: u16, spake: String },
+    /// Étapes suivantes de l'appairage, dans les deux sens.
+    Pairing { step: PairStep },
 }
+
+/// Délai d'un appairage complet, une fois la connexion établie.
+pub const PAIRING_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn auth_message(side: &str, ekm: &[u8], first: &str, second: &str) -> Vec<u8> {
     let mut m = format!("surveo-auth-v1|{side}|").into_bytes();
@@ -129,6 +141,22 @@ fn admit(role: Role, v: u16, current: u16, min: u16) -> Result<()> {
     Ok(())
 }
 
+/// Ce que le relais admet en plus de l'authentification.
+pub trait Gate: Sync {
+    /// Un membre authentifié peut-il se connecter ? Une console retirée
+    /// ne le peut plus (PAIR-5).
+    fn admit(&self, peer: &Verified) -> Result<()>;
+    /// Une console attend-elle un appairage (PAIR-1) ?
+    fn pairing(&self) -> bool;
+}
+
+/// Ce qui se présente au relais.
+pub enum Incoming {
+    Member(Accepted),
+    /// Une nouvelle console à appairer, avec son premier message.
+    Pairing { ws: ServerWs, spake: String },
+}
+
 /// Un client authentifié par le relais.
 pub struct Accepted {
     pub ws: ServerWs,
@@ -142,13 +170,13 @@ pub struct Accepted {
 /// Côté relais : TLS, WebSocket et authentification d'un client. Un refus
 /// est signalé au client avant de fermer, et rendu sous la forme d'une
 /// erreur [`Refused`] portant le membre et son motif.
-pub async fn accept(tcp: TcpStream, acceptor: &tokio_rustls::TlsAcceptor, me: &Identity, trust: &Trust) -> Result<Accepted> {
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, accept_inner(tcp, acceptor, me, trust))
+pub async fn accept(tcp: TcpStream, acceptor: &tokio_rustls::TlsAcceptor, me: &Identity, trust: &Trust, gate: &dyn Gate) -> Result<Incoming> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, accept_inner(tcp, acceptor, me, trust, gate))
         .await
         .map_err(|_| anyhow!("authentification trop longue"))?
 }
 
-async fn accept_inner(tcp: TcpStream, acceptor: &tokio_rustls::TlsAcceptor, me: &Identity, trust: &Trust) -> Result<Accepted> {
+async fn accept_inner(tcp: TcpStream, acceptor: &tokio_rustls::TlsAcceptor, me: &Identity, trust: &Trust, gate: &dyn Gate) -> Result<Incoming> {
     tcp.set_nodelay(true)?;
     let tls_stream = acceptor.accept(tcp).await?;
     let ekm: [u8; 32] = tls_stream.get_ref().1.export_keying_material([0u8; 32], EKM_LABEL, None)?;
@@ -157,8 +185,24 @@ async fn accept_inner(tcp: TcpStream, acceptor: &tokio_rustls::TlsAcceptor, me: 
     let my_nonce = new_nonce();
     send_json(&mut ws, &Handshake::Hello { v: PROTOCOL_VERSION, credential: me.credential.clone(), nonce: my_nonce.clone() })
         .await?;
-    let Handshake::Auth { v, credential, nonce, sig, info } = recv_json(&mut ws).await? else {
-        bail!("le client n'a pas répondu au défi");
+    let (v, credential, nonce, sig, info) = match recv_json(&mut ws).await? {
+        Handshake::Auth { v, credential, nonce, sig, info } => (v, credential, nonce, sig, info),
+        Handshake::Pair { v, spake } => {
+            let refusal = if v != PROTOCOL_VERSION {
+                Some(format!("console d'une autre version (protocole {v}, relais {PROTOCOL_VERSION}) : installer la même version que la console de l'établissement"))
+            } else if !gate.pairing() {
+                Some("aucun appairage en cours sur ce relais".to_string())
+            } else {
+                None
+            };
+            if let Some(reason) = refusal {
+                let _ = send_json(&mut ws, &Handshake::Denied { reason: reason.clone() }).await;
+                let _ = ws.close(None).await;
+                return Err(Refused(format!("appairage : {reason}")).into());
+            }
+            return Ok(Incoming::Pairing { ws, spake });
+        }
+        _ => bail!("le client n'a pas répondu au défi"),
     };
     let who = format!("{} ({})", credential.cert.member, credential.cert.etab);
     let checked = (|| {
@@ -172,19 +216,84 @@ async fn accept_inner(tcp: TcpStream, acceptor: &tokio_rustls::TlsAcceptor, me: 
             Role::Agent => bail!("poste sans description"),
             _ => bail!("rôle non admis comme client"),
         }
+        gate.admit(&peer)?;
         Ok(peer)
     })();
     match checked {
         Ok(peer) => {
             let reply = me.sign(&auth_message("relay", &ekm, &nonce, &my_nonce));
             send_json(&mut ws, &Handshake::AuthOk { sig: reply }).await?;
-            Ok(Accepted { ws, peer, info, protocol: v })
+            Ok(Incoming::Member(Accepted { ws, peer, info, protocol: v }))
         }
         Err(e) => {
             let _ = send_json(&mut ws, &Handshake::Denied { reason: e.to_string() }).await;
             let _ = ws.close(None).await;
             Err(Refused(format!("{who} : {e}")).into())
         }
+    }
+}
+
+/// Côté relais : étape d'appairage lue dans une trame de la nouvelle
+/// console ; rien si la trame n'en est pas une.
+pub fn parse_pair_step(text: &str) -> Option<PairStep> {
+    match serde_json::from_str(text).ok()? {
+        Handshake::Pairing { step } => Some(step),
+        _ => None,
+    }
+}
+
+/// Côté relais : trame qui remet une étape d'appairage à la nouvelle
+/// console.
+pub fn pair_step_frame(step: &PairStep) -> String {
+    serde_json::to_string(&Handshake::Pairing { step: step.clone() }).expect("sérialisation d'une étape d'appairage")
+}
+
+/// Côté nouvelle console : appairage avec ce code par le relais `addr`
+/// (PAIR-2, PAIR-4). Rend ce que la console qui appaire a accordé, une
+/// fois vérifié que le relais est bien celui de l'établissement accordé.
+pub async fn pair(addr: &str, code: &str, request: &PairRequest) -> Result<PairGrant> {
+    tokio::time::timeout(PAIRING_TIMEOUT, pair_inner(addr, code, request))
+        .await
+        .map_err(|_| anyhow!("pas de réponse du relais {addr}"))?
+}
+
+async fn pair_inner(addr: &str, code: &str, request: &PairRequest) -> Result<PairGrant> {
+    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
+        .await
+        .map_err(|_| anyhow!("relais {addr} injoignable"))?
+        .with_context(|| format!("connexion à {addr}"))?;
+    tcp.set_nodelay(true)?;
+    let tls_stream = tls::client_connector()?.connect(tls::server_name(), tcp).await?;
+    let (mut ws, _) = tokio_tungstenite::client_async("ws://surveo-relay/", tls_stream).await?;
+    let relay_cred = match recv_json(&mut ws).await? {
+        Handshake::Hello { v, credential, .. } if v == PROTOCOL_VERSION => credential,
+        Handshake::Hello { v, .. } => bail!(Refused(format!("relais d'une autre version (protocole {v}, console {PROTOCOL_VERSION}) : installer la même version que la console de l'établissement"))),
+        Handshake::Denied { reason } => bail!(Refused(reason)),
+        other => bail!("le relais n'a pas ouvert l'authentification ({other:?})"),
+    };
+    let (exchange, spake) = Exchange::start(code)?;
+    send_json(&mut ws, &Handshake::Pair { v: PROTOCOL_VERSION, spake }).await?;
+    let PairStep::Reply { spake } = next_step(&mut ws).await? else { bail!("réponse d'appairage inattendue") };
+    let sealer = exchange.finish(&spake)?;
+    send_json(&mut ws, &Handshake::Pairing { step: PairStep::Request { sealed: sealer.seal_request(request) } }).await?;
+    let PairStep::Grant { sealed } = next_step(&mut ws).await? else { bail!("réponse d'appairage inattendue") };
+    let grant = sealer.open_grant(&sealed).map_err(|_| Refused("réponse d'appairage illisible".into()))?;
+    let _ = ws.close(None).await;
+    // Le relais auquel on a parlé est bien celui de l'établissement accordé.
+    let relay = relay_cred.verify(&Trust::new(grant.etab.clone())?).map_err(|e| Refused(format!("relais non reconnu : {e}")))?;
+    if relay.role != Role::Relay {
+        bail!(Refused("le pair n'est pas un relais".into()));
+    }
+    Ok(grant)
+}
+
+/// Étape d'appairage reçue par la nouvelle console ; un refus devient
+/// une erreur [`Refused`].
+async fn next_step(ws: &mut ClientWs) -> Result<PairStep> {
+    match recv_json(ws).await? {
+        Handshake::Pairing { step: PairStep::Failed { reason } } | Handshake::Denied { reason } => bail!(Refused(reason)),
+        Handshake::Pairing { step } => Ok(step),
+        other => bail!("réponse inattendue du relais : {other:?}"),
     }
 }
 

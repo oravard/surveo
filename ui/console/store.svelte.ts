@@ -12,6 +12,7 @@ import type { Notice } from '$shared/bindings/Notice';
 import type { Thumb } from '$shared/bindings/Thumb';
 import type { StationView } from '$shared/bindings/StationView';
 import type { Attachment } from '$shared/bindings/Attachment';
+import type { Right } from '$shared/bindings/Right';
 
 export type Toast = Omit<Notice, 'undo'> & { id: number; undo?: () => void };
 
@@ -50,6 +51,12 @@ export function castSrc(n: number): string {
 export function openConv(member: string) {
   ui.conv = member;
   if (member !== '*') call('read_chat', { member });
+}
+
+/** La console détient ce rôle (ROLE-1) : elle n'expose que les fonctions
+ * de ses rôles (ROLE-3). */
+export function hasRight(r: Right): boolean {
+  return ui.view?.setup?.rights.includes(r) ?? false;
 }
 
 /** Postes sélectionnés (SEL-1). */

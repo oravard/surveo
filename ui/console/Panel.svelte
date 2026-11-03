@@ -83,22 +83,34 @@
   {/if}
 
   <section class="psec">
-    <h3><Icon name="gear" size={15} />Relais intégré</h3>
-    {#if view.relay.error}
-      <p class="warn">Le relais n'a pas pu démarrer : {view.relay.error}</p>
-    {:else if view.relay.running}
-      <p class="note">
-        Les postes de la salle trouvent cette console sur le réseau local. Adresse{view.relay.addresses.length > 1 ? 's' : ''} :
-        {#each view.relay.addresses as a, i}<span class="mono">{a}:{view.relay.port}</span>{i < view.relay.addresses.length - 1 ? ', ' : ''}{/each}
-        {#if view.relay.addresses.length === 0}aucune (pas de réseau){/if}
-      </p>
-      {#if view.relay.discovery_error}
-        <p class="warn">Les postes ne peuvent pas trouver ce relais par recherche : {view.relay.discovery_error}</p>
+    {#if view.setup?.hosts_relay}
+      <h3><Icon name="gear" size={15} />Relais intégré</h3>
+      {#if view.relay.error}
+        <p class="warn">Le relais n'a pas pu démarrer : {view.relay.error}</p>
+      {:else if view.relay.running}
+        <p class="note">
+          Les postes de la salle trouvent cette console sur le réseau local. Adresse{view.relay.addresses.length > 1 ? 's' : ''} :
+          {#each view.relay.addresses as a, i}<span class="mono">{a}:{view.relay.port}</span>{i < view.relay.addresses.length - 1 ? ', ' : ''}{/each}
+          {#if view.relay.addresses.length === 0}aucune (pas de réseau){/if}
+        </p>
+        {#if view.relay.discovery_error}
+          <p class="warn">Les postes ne peuvent pas trouver ce relais par recherche : {view.relay.discovery_error}</p>
+        {/if}
+      {:else}
+        <p class="note">Démarrage…</p>
       {/if}
     {:else}
-      <p class="note">Démarrage…</p>
+      <!-- Console appairée : jointe au relais de l'établissement (RELAIS-7). -->
+      <h3><Icon name="gear" size={15} />Relais de l'établissement</h3>
+      {#if view.relay.joined}
+        <p class="note">Cette console est jointe au relais de l'établissement, <span class="mono">{view.relay.joined}</span>.</p>
+      {:else if view.relay.error}
+        <p class="warn">Relais de l'établissement non joint : {view.relay.error}. Nouvel essai dans quelques secondes.</p>
+      {:else}
+        <p class="note">Recherche du relais de l'établissement…</p>
+      {/if}
     {/if}
-    {#if view.room}
+    {#if view.room && view.setup?.holds_key}
       <button class="btn" onclick={() => show('package')}><Icon name="file" />Paquet d'installation de {view.room.name}</button>
     {/if}
   </section>

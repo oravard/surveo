@@ -3,7 +3,8 @@
 
 use futures_util::{SinkExt, StreamExt};
 use std::time::Duration;
-use surveo_identity::{Establishment, Identity, Role};
+use surveo_identity::pairing::{new_key, Exchange, PairGrant, PairRequest};
+use surveo_identity::{Establishment, Identity, IdentityFile, Role};
 use surveo_net::{handshake, ClientWs, Refused, WsMessage};
 use surveo_protocol::*;
 use surveo_relay_core::{Frame, LocalConsole, Relay, RelayConfig};
@@ -12,7 +13,18 @@ fn info(label: &str) -> AgentInfo {
     AgentInfo { label: label.into(), os: "test".into(), version: "0".into(), kind: PosteKind::Salle, mode: DeployMode::SansAdmin, platform: this_platform() }
 }
 
+/// Prochain message du relais à la console, hors liste des consoles
+/// connectées.
 async fn next_text(c: &mut LocalConsole) -> ToConsole {
+    loop {
+        match next_any(c).await {
+            ToConsole::Consoles { .. } => continue,
+            m => return m,
+        }
+    }
+}
+
+async fn next_any(c: &mut LocalConsole) -> ToConsole {
     loop {
         match tokio::time::timeout(Duration::from_secs(5), c.frames.recv()).await.expect("message attendu").unwrap() {
             Frame::Text(t) => return serde_json::from_str(&t).unwrap(),
@@ -34,11 +46,11 @@ async fn next_command(ws: &mut ClientWs) -> ToAgent {
 async fn routes_between_members_of_one_establishment() {
     let etab = Establishment::create("Lycée test");
     let trust = etab.trust();
-    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None })
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None, revocations: None })
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", &[Right::Teacher]);
+    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
     assert_eq!(next_text(&mut console).await, ToConsole::Roster { agents: vec![] });
 
     // Un poste de la salle B204 se connecte : la salle vient de son certificat.
@@ -131,11 +143,11 @@ async fn routes_between_members_of_one_establishment() {
 async fn refuses_a_member_of_another_establishment() {
     let etab = Establishment::create("A");
     let other = Establishment::create("B");
-    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: etab.trust(), port: 0, discovery: None })
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: etab.trust(), port: 0, discovery: None, revocations: None })
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", &[Right::Teacher]);
+    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
     let _ = next_text(&mut console).await;
 
     // Poste d'un autre établissement : il ne reconnaît pas le relais.
@@ -160,11 +172,11 @@ async fn refuses_a_member_of_another_establishment() {
 async fn refuses_stations_of_another_protocol_with_what_to_install() {
     let etab = Establishment::create("A");
     let trust = etab.trust();
-    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None })
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None, revocations: None })
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", &Right::ALL);
+    let mut console = relay.attach_console("console-1", "M. Durand", &Right::ALL);
     let _ = next_text(&mut console).await;
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let agent = Identity::enroll_agent(&package, "poste-1").unwrap();
@@ -193,11 +205,11 @@ async fn next_binary(ws: &mut ClientWs) -> Vec<u8> {
 async fn cast_frames_fan_out_and_keep_only_the_latest() {
     let etab = Establishment::create("Lycée test");
     let trust = etab.trust();
-    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None })
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None, revocations: None })
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", &[Right::Teacher]);
+    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
     let _ = next_text(&mut console).await;
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let mut ws = vec![];
@@ -253,11 +265,11 @@ async fn a_station_never_reaches_another_station() {
     // qu'aux consoles.
     let etab = Establishment::create("Lycée test");
     let trust = etab.trust();
-    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None })
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None, revocations: None })
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", &[Right::Teacher]);
+    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
     let _ = next_text(&mut console).await;
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let a = Identity::enroll_agent(&package, "poste-1").unwrap();
@@ -302,11 +314,11 @@ async fn measure_cast_to_30_stations() {
     const SECONDS: u64 = 10;
     let etab = Establishment::create("Lycée test");
     let trust = etab.trust();
-    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None })
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None, revocations: None })
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let console = relay.attach_console("console-1", &[Right::Teacher]);
+    let console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let t0 = Instant::now();
     let received = Arc::new(AtomicU64::new(0));
@@ -358,4 +370,173 @@ async fn measure_cast_to_30_stations() {
     println!("  latence moyenne : {:.1} ms", latency_us.load(Ordering::Relaxed) as f64 / got.max(1) as f64 / 1000.0);
     println!("  processeur (relais et 30 postes simulés, même processus) : {:.0} % d'un cœur", cpu_s / wall * 100.0);
     assert!(got >= expected * 9 / 10, "images perdues : {got}/{expected}");
+}
+
+/// Console qui appaire, telle que le moteur de la console la mène :
+/// répond à chaque étape reçue du relais, avec ce code et ces rôles.
+async fn answer_pairing(console: &mut LocalConsole, etab: &Establishment, code: &str, rights: &[Right]) -> Result<(), String> {
+    let ToConsole::Pair { conn, step: PairStep::Start { spake } } = next_text(console).await else { panic!("début d'appairage attendu") };
+    let (exchange, mine) = Exchange::start(code).unwrap();
+    let sealer = exchange.finish(&spake).unwrap();
+    console.sender.send(&FromConsole::Pair { conn, step: PairStep::Reply { spake: mine } });
+    let ToConsole::Pair { conn, step: PairStep::Request { sealed } } = next_text(console).await else { panic!("demande attendue") };
+    let step = match sealer.open_request(&sealed) {
+        Ok(req) => {
+            let credential = etab.certify_console("console-2", &req.name, rights, &req.pubkey).unwrap();
+            let grant = PairGrant { etab: etab.public.clone(), credential, establishment: None, relays: vec![], extra: serde_json::Value::Null };
+            PairStep::Grant { sealed: sealer.seal_grant(&grant) }
+        }
+        Err(e) => PairStep::Failed { reason: e.to_string() },
+    };
+    let failed = matches!(step, PairStep::Failed { .. });
+    console.sender.send(&FromConsole::Pair { conn, step });
+    if failed { Err("refusé".into()) } else { Ok(()) }
+}
+
+/// Une nouvelle console rejoint l'établissement par un code, à travers le
+/// relais réel, puis se connecte comme les autres consoles ; retirée,
+/// elle est déconnectée et refusée (PAIR-1 à PAIR-5, PAIR-11).
+#[tokio::test]
+async fn a_console_pairs_through_the_relay_then_is_revoked() {
+    let etab = Establishment::create("Lycée test");
+    let trust = etab.trust();
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None, revocations: None })
+        .await
+        .unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let mut host = relay.attach_console("console-1", "M. Durand", &Right::ALL);
+    let _ = next_text(&mut host).await;
+    let (secret, pubkey) = new_key();
+    let request = PairRequest { pubkey, name: "Mme Martin".into(), version: "0.6.0".into() };
+
+    // Sans appairage ouvert, le relais refuse.
+    let Err(e) = handshake::pair(&addr, "K7QM-4TZP", &request).await else { panic!("appairage sans code ouvert") };
+    assert!(e.to_string().contains("aucun appairage en cours"), "{e:#}");
+    let _ = next_text(&mut host).await; // refus signalé
+
+    host.sender.send(&FromConsole::PairWindow { open: true });
+    // Mauvais code : la console qui appaire le voit, la nouvelle est refusée.
+    let (tried, answered) = tokio::join!(handshake::pair(&addr, "K7QM-4TZQ", &request), answer_pairing(&mut host, &etab, "K7QM-4TZP", &[Right::Teacher]));
+    assert!(answered.is_err());
+    let Err(e) = tried else { panic!("mauvais code accepté") };
+    assert!(e.to_string().contains("code d'appairage incorrect"), "{e:#}");
+
+    let (got, answered) = tokio::join!(handshake::pair(&addr, "k7qm 4tzp", &request), answer_pairing(&mut host, &etab, "K7QM-4TZP", &[Right::Teacher]));
+    answered.unwrap();
+    let Ok(grant) = got else { panic!("appairage refusé") };
+    host.sender.send(&FromConsole::PairWindow { open: false });
+    let me = Identity::from_file(&IdentityFile { credential: grant.credential, secret }).unwrap();
+
+    // La nouvelle console se connecte : les consoles le voient, avec son nom.
+    let (ws, _) = handshake::connect(&addr, &me, &trust, None).await.unwrap();
+    loop {
+        if let ToConsole::Consoles { consoles } = next_any(&mut host).await {
+            if consoles.len() == 2 {
+                assert_eq!((consoles[1].name.as_str(), consoles[1].rights.clone()), ("Mme Martin", vec![Right::Teacher]));
+                break;
+            }
+        }
+    }
+
+    // Retrait : la liste signée déconnecte la console, puis la refuse.
+    let revoked = etab.revoke(None, "console-2");
+    host.sender.send(&FromConsole::Revoke { revocations: serde_json::to_string(&revoked).unwrap() });
+    let mut ws = ws;
+    let closed = tokio::time::timeout(Duration::from_secs(5), async { while let Some(Ok(m)) = ws.next().await { if m.is_close() { break } } }).await;
+    assert!(closed.is_ok(), "la console retirée est déconnectée");
+    loop {
+        if let ToConsole::Revoked { revocations } = next_any(&mut host).await {
+            assert_eq!(serde_json::from_str::<surveo_identity::Revocations>(&revocations).unwrap(), revoked);
+            break;
+        }
+    }
+    let e = handshake::connect(&addr, &me, &trust, None).await.unwrap_err();
+    assert!(e.to_string().contains("console retirée de l'établissement"), "{e:#}");
+    // Une liste plus ancienne, ou d'un autre établissement, ne change rien.
+    let forged = Establishment::create("B").revoke(None, "console-1");
+    host.sender.send(&FromConsole::Revoke { revocations: serde_json::to_string(&forged).unwrap() });
+    let (ws, _) = handshake::connect(&addr, &etab.issue_console("console-3", "M. Petit", &[Right::Teacher]), &trust, None).await.unwrap();
+    drop(ws);
+}
+
+/// Une console qui arrive après un poste reçoit son dernier état, sans
+/// attendre qu'il change (RELAIS-7).
+#[tokio::test]
+async fn a_late_console_gets_the_last_status_of_each_station() {
+    let etab = Establishment::create("Lycée test");
+    let trust = etab.trust();
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None, revocations: None })
+        .await
+        .unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let mut first = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
+    let _ = next_text(&mut first).await;
+    let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
+    let agent = Identity::enroll_agent(&package, "poste-1").unwrap();
+    let (mut ws, _) = handshake::connect(&addr, &agent, &trust, Some(&info("PC-01"))).await.unwrap();
+    let status = AgentMsg::Status { session: Some("s1".into()), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off };
+    ws.send(WsMessage::Text(serde_json::to_string(&status).unwrap().into())).await.unwrap();
+    let _ = next_text(&mut first).await; // arrivée du poste
+    assert_eq!(next_text(&mut first).await, ToConsole::FromAgent { from: "poste-1".into(), msg: status.clone() });
+
+    let mut late = relay.attach_console("console-2", "Mme Martin", &[Right::Teacher]);
+    assert!(matches!(next_text(&mut late).await, ToConsole::Roster { agents } if agents.len() == 1));
+    assert_eq!(next_text(&mut late).await, ToConsole::FromAgent { from: "poste-1".into(), msg: status });
+}
+
+/// Prochain message de contrôle du relais à une console jointe, hors liste
+/// des consoles connectées.
+async fn next_remote(ws: &mut ClientWs) -> ToConsole {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("message attendu").unwrap().unwrap() {
+            WsMessage::Text(t) => match serde_json::from_str(t.as_str()).unwrap() {
+                ToConsole::Consoles { .. } => continue,
+                m => return m,
+            },
+            _ => continue,
+        }
+    }
+}
+
+/// Configuration de l'établissement (IMPL.md, 7.6) : la plus récente est
+/// remise à chaque console qui arrive ; une demande de modification va à
+/// la console qui embarque le relais, et sa réponse revient à la
+/// demandeuse.
+#[tokio::test]
+async fn the_configuration_reaches_every_console_and_edits_reach_its_holder() {
+    let etab = Establishment::create("Lycée test");
+    let trust = etab.trust();
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None, revocations: None })
+        .await
+        .unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let mut host = relay.attach_console("console-1", "M. Durand", &Right::ALL);
+    let _ = next_text(&mut host).await;
+    let v2 = etab.sign_config(2, r#"{"rooms":[]}"#.into());
+    host.sender.send(&FromConsole::Config { config: serde_json::to_string(&v2).unwrap() });
+    // Une configuration plus ancienne, ou d'un autre établissement, est écartée.
+    host.sender.send(&FromConsole::Config { config: serde_json::to_string(&etab.sign_config(1, "{}".into())).unwrap() });
+    let forged = Establishment::create("B").sign_config(9, "{}".into());
+    host.sender.send(&FromConsole::Config { config: serde_json::to_string(&forged).unwrap() });
+    assert!(matches!(next_text(&mut host).await, ToConsole::Config { config } if serde_json::from_str::<surveo_identity::SignedConfig>(&config).unwrap() == v2));
+
+    let teacher = etab.issue_console("console-2", "Mme Martin", &[Right::Teacher]);
+    let (mut ws, _) = handshake::connect(&addr, &teacher, &trust, None).await.unwrap();
+    assert!(matches!(next_remote(&mut ws).await, ToConsole::Roster { .. }));
+    assert!(matches!(next_remote(&mut ws).await, ToConsole::Config { config } if serde_json::from_str::<surveo_identity::SignedConfig>(&config).unwrap() == v2));
+
+    // La demande arrive à la console qui porte le relais, avec le nom et les
+    // rôles du certificat de la demandeuse ; la réponse lui revient.
+    let edit = ConfigEdit::Place { room: "b204".into(), member: "poste-1".into(), col: 0, row: 0 };
+    ws.send(WsMessage::Text(serde_json::to_string(&FromConsole::Edit { id: 5, edit: edit.clone() }).unwrap().into())).await.unwrap();
+    assert_eq!(next_text(&mut host).await, ToConsole::Edit { from: "console-2".into(), name: "Mme Martin".into(), rights: vec![Right::Teacher], id: 5, edit });
+    host.sender.send(&FromConsole::Edited { to: "console-2".into(), id: 5, error: Some("Poste inconnu dans cette salle.".into()) });
+    assert_eq!(next_remote(&mut ws).await, ToConsole::Edited { id: 5, error: Some("Poste inconnu dans cette salle.".into()) });
+
+    // Seule la console qui porte le relais répond aux demandes.
+    ws.send(WsMessage::Text(serde_json::to_string(&FromConsole::Edited { to: "console-1".into(), id: 1, error: None }).unwrap().into())).await.unwrap();
+    let v3 = etab.sign_config(3, "{}".into());
+    host.sender.send(&FromConsole::Config { config: serde_json::to_string(&v3).unwrap() });
+    assert!(matches!(next_text(&mut host).await, ToConsole::Config { .. }), "aucune réponse usurpée avant la configuration");
+    assert!(matches!(next_remote(&mut ws).await, ToConsole::Config { config } if config.contains("\"serial\":3")));
 }

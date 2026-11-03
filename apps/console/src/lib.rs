@@ -5,7 +5,9 @@
 //! - [`library`] : modèles de TP et sondages, export et import ;
 //! - [`engine`] : salles et plans, séance, restrictions, pédagogie,
 //!   retours poste par poste ;
-//! - [`view`] : ce que l'interface affiche, avec ses types TypeScript.
+//! - [`view`] : ce que l'interface affiche, avec ses types TypeScript ;
+//! - [`remote`] : console jointe au relais d'une autre, et appairage vu
+//!   de la nouvelle console (RELAIS-7, PAIR-8).
 //!
 //! La console qui a ouvert la séance en tient l'état de référence ; un
 //! poste qui se reconnecte se resynchronise depuis elle (IMPL.md, « État
@@ -13,6 +15,7 @@
 
 pub mod engine;
 pub mod library;
+pub mod remote;
 pub mod store;
 pub mod view;
 

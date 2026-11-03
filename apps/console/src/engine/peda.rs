@@ -325,7 +325,11 @@ impl Engine {
         let offer = self.files_for(from).into_iter().chain(self.tp_run(from).map(|t| t.files.clone()).unwrap_or_default()).find(|f| f.id == file);
         let Some(offer) = offer else {
             // Fichier qui ne lui est plus destiné : le poste reçoit l'état à
-            // jour et oublie ce téléchargement.
+            // jour et oublie ce téléchargement. Un poste d'une autre séance
+            // le tient d'une autre console (MULTI-5).
+            if !self.in_current_session(from) {
+                return;
+            }
             let cmds = [self.tp_cmd(from), self.files_cmd(from)];
             for c in cmds.into_iter().flatten() {
                 self.send(Target::Members(vec![from.into()]), c);
@@ -404,6 +408,11 @@ impl Engine {
     pub(super) fn offer_rendu(&mut self, from: &str, offer: RenduOffer, now: u64) {
         let id = offer.file.id.clone();
         let known = self.archive.sessions.iter().find(|a| a.id == offer.session);
+        // Rendu d'une séance d'une autre console : il ne regarde pas
+        // celle-ci (MULTI-5).
+        if known.is_none() {
+            return;
+        }
         if known.is_some_and(|a| a.rendus.iter().any(|r| r.id == id)) {
             self.send(Target::Members(vec![from.into()]), Command::Receipt { rendu: id, error: None });
             return;

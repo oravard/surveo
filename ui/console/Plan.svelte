@@ -6,7 +6,7 @@
   // sur le plan est distribué aux postes visés (DISTRIB-1).
   import Icon from '$shared/Icon.svelte';
   import type { StationView } from '$shared/bindings/StationView';
-  import { ui, call, targets, distributeDropped, type DialogKind } from './store.svelte';
+  import { ui, call, targets, distributeDropped, hasRight, type DialogKind } from './store.svelte';
   import Tile from './Tile.svelte';
 
   let { show }: { show: (d: DialogKind) => void } = $props();
@@ -89,7 +89,9 @@
         Afficher les écrans
       </label>
     {/if}
-    <button class="btn ghost" onclick={() => show('room-edit')}><Icon name="gear" />Plan</button>
+    {#if hasRight('technician')}
+      <button class="btn ghost" onclick={() => show('room-edit')}><Icon name="gear" />Plan</button>
+    {/if}
     <button class="btn ghost" onclick={() => show('package')}><Icon name="file" />Paquet d'installation</button>
   </div>
 
@@ -152,7 +154,7 @@
           title="Glisser sur le plan, ou cliquer puis choisir la place"
         >
           <span class="mono">{s.number}</span> {s.label}
-          <span class="st st-{s.state}">{s.state === 'off' ? 'éteint' : s.state === 'on' ? 'allumé' : 'dans la séance'}</span>
+          <span class="st st-{s.state}">{s.state === 'off' ? 'éteint' : s.state === 'on' ? 'allumé' : s.state === 'elsewhere' ? 'autre séance' : 'dans la séance'}</span>
         </button>
       {/each}
     </div>

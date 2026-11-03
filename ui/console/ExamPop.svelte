@@ -12,6 +12,9 @@
   const session = ui.view!.session!;
   const exam = session.exam;
   const lists = $derived(ui.view!.lists.sites);
+  // Listes communes de l'établissement, à côté de celles de l'enseignant
+  // (RECONF-8).
+  const common = $derived(ui.view!.common_lists.sites);
   let time = $state(hhmm(exam?.end_ms ?? session.end_ms));
   let text = $state(exam?.sites.join('\n') ?? '');
   const sites = $derived(text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean));
@@ -27,7 +30,8 @@
   const late = $derived(end > session.end_ms);
 
   function pick(e: Event) {
-    const l = lists.find((x) => x.name === (e.currentTarget as HTMLSelectElement).value);
+    const v = (e.currentTarget as HTMLSelectElement).value;
+    const l = (v.startsWith('c:') ? common : lists).find((x) => x.name === v.slice(2));
     if (l) text = l.sites.join('\n');
   }
 
@@ -47,10 +51,19 @@
     <label class="field">
       Sites autorisés, un par ligne
       <textarea bind:value={text} placeholder="Aucun site : tout le web est bloqué"></textarea>
-      {#if lists.length}
+      {#if lists.length || common.length}
         <select onchange={pick} aria-label="Reprendre une liste enregistrée">
           <option value="">Reprendre une liste enregistrée…</option>
-          {#each lists as l (l.name)}<option value={l.name}>{l.name}</option>{/each}
+          {#if lists.length}
+            <optgroup label="Mes listes">
+              {#each lists as l (l.name)}<option value={`m:${l.name}`}>{l.name}</option>{/each}
+            </optgroup>
+          {/if}
+          {#if common.length}
+            <optgroup label="De l'établissement">
+              {#each common as l (l.name)}<option value={`c:${l.name}`}>{l.name}</option>{/each}
+            </optgroup>
+          {/if}
         </select>
       {/if}
     </label>

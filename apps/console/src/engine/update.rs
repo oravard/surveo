@@ -115,7 +115,9 @@ impl Engine {
     /// Propose la mise à jour aux postes plus anciens, hors séance (MAJ-4),
     /// une fois par connexion.
     pub(super) fn offer_updates(&mut self, now: u64) {
-        if !self.update_allowed() {
+        // Les mises à jour viennent de la console qui porte le relais
+        // (RELAIS-7) : deux consoles ne proposent pas chacune la leur.
+        if !self.update_allowed() || !self.hosts_relay() {
             return;
         }
         // Un poste dont la salle est en séance la rejoint : il attend sa fin,
@@ -187,19 +189,20 @@ impl Engine {
         self.tracks.insert(from.into(), track);
     }
 
-    /// Version de l'agent d'un poste qui se connecte : consignée si elle a
-    /// changé depuis sa dernière connexion (MAJ-8).
-    pub(super) fn station_version(&mut self, member: &str, version: &str, now: u64) {
-        let Some(s) = self.rooms.iter_mut().flat_map(|r| r.stations.iter_mut()).find(|s| s.member == member) else { return };
+    /// Version de l'agent d'un poste qui se connecte, rangée avec sa salle
+    /// dans la configuration ; consignée si elle a changé depuis sa
+    /// dernière connexion (MAJ-8). Rend vrai si elle a changé.
+    pub(super) fn station_version(&mut self, member: &str, version: &str, now: u64) -> bool {
+        let Some(s) = self.rooms.iter_mut().flat_map(|r| r.stations.iter_mut()).find(|s| s.member == member) else { return false };
         if s.version.as_deref() == Some(version) {
-            return;
+            return false;
         }
         let before = s.version.replace(version.to_string());
-        self.save_rooms();
         if let Some(before) = before {
             let name = self.station_name(member);
             self.audit(&format!("Agent mis à jour en {version} (était en {before})"), &name, now);
         }
+        true
     }
 
     /// Mises à jour automatiques, ou versions figées (MAJ-5).
@@ -304,11 +307,9 @@ mod tests {
     }
 
     fn updates(rec: &Recorder) -> Vec<(u64, MemberId)> {
-        rec.0
-            .lock()
-            .unwrap()
-            .drain(..)
-            .filter_map(|FromConsole::Send { id, to, cmd }| match (to, cmd) {
+        rec.ids_to()
+            .into_iter()
+            .filter_map(|(id, to, cmd)| match (to, cmd) {
                 (Target::Members(m), Command::Update { .. }) => Some((id, m[0].clone())),
                 _ => None,
             })

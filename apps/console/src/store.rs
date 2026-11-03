@@ -2,9 +2,13 @@
 //!
 //! | Fichier | Contenu |
 //! |---|---|
-//! | `etablissement.json` | clé d'établissement (secret, CONF-1) |
-//! | `console.json` | enseignant, identités de la console et du relais intégré (secret) |
-//! | `salles.json` | salles, postes et plans (SALLE-2, SALLE-3) |
+//! | `etablissement.json` | clé d'établissement (secret, CONF-1), si la console la détient (PAIR-10) |
+//! | `console.json` | enseignant, identités de la console et du relais intégré (secret) ; une console appairée n'a pas de relais intégré (RELAIS-7) |
+//! | `consoles.json` | consoles appairées par celle-ci (PAIR-11) |
+//! | `retraits.json` | consoles retirées, liste signée par l'établissement (PAIR-5) |
+//! | `relais.json` | console jointe : adresses du relais de l'établissement, la dernière jointe d'abord (DECOUV-1) |
+//! | `configuration.json` | configuration de l'établissement, signée par sa clé : salles, postes et plans (SALLE-2, SALLE-3), listes communes (RECONF-6, RECONF-8) ; la plus récente reçue, pour une console jointe |
+//! | `salles.json` | salles d'une version d'avant la tranche 7, reprises une fois dans la configuration |
 //! | `seance.json` | séance ouverte, ses restrictions, sa pédagogie et ses conversations, pour la reprendre si la console redémarre ; effacé à la clôture (CHAT-6) |
 //! | `listes.json` | listes de sites et d'applications de l'enseignant (WEB-4, APP-4) |
 //! | `journal.jsonl` | journal d'audit : restrictions appliquées (MAIT-4), séances, déploiement et mises à jour (AUDIT-1), une entrée par ligne |
@@ -22,8 +26,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use surveo_identity::{load_json, save_json, EstablishmentFile, IdentityFile};
-use surveo_protocol::{FileOffer, FileRef, MessageInfo, MemberId, RoomId, SessionId, Step, WebPolicy};
+use surveo_identity::{load_json, save_json, EstablishmentFile, EtabPublic, IdentityFile, Revocations, SignedConfig};
+use surveo_protocol::{FileOffer, FileRef, MessageInfo, MemberId, Right, RoomId, SessionId, Step, WebPolicy};
 
 /// Ce que la console sait d'elle-même.
 #[derive(Serialize, Deserialize, Clone)]
@@ -31,7 +35,23 @@ pub struct Profile {
     /// Nom affiché aux élèves par l'indicateur de séance (REJ-4).
     pub teacher: String,
     pub console: IdentityFile,
-    pub relay: IdentityFile,
+    /// Identité du relais intégré ; aucune pour une console appairée, qui
+    /// se joint au relais de l'établissement (RELAIS-7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<IdentityFile>,
+    /// Partie publique de l'établissement, pour une console qui n'en
+    /// détient pas la clé ; sinon elle vient de `etablissement.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etab: Option<EtabPublic>,
+}
+
+/// Console appairée par celle-ci (PAIR-11).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PairedConsole {
+    pub member: MemberId,
+    pub name: String,
+    pub rights: Vec<Right>,
+    pub at_ms: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ts_rs::TS)]
@@ -383,12 +403,42 @@ impl Store {
         save_json(&self.dir.join("console.json"), p, true)
     }
 
+    pub fn paired(&self) -> Vec<PairedConsole> {
+        load_json(&self.dir.join("consoles.json")).unwrap_or_default()
+    }
+
+    pub fn save_paired(&self, c: &[PairedConsole]) -> Result<()> {
+        save_json(&self.dir.join("consoles.json"), &c, false)
+    }
+
+    pub fn revocations(&self) -> Option<Revocations> {
+        load_json(&self.dir.join("retraits.json")).ok()
+    }
+
+    pub fn save_revocations(&self, r: &Revocations) -> Result<()> {
+        save_json(&self.dir.join("retraits.json"), r, false)
+    }
+
+    /// Adresses du relais de l'établissement, pour une console jointe.
+    pub fn relays(&self) -> Vec<String> {
+        load_json(&self.dir.join("relais.json")).unwrap_or_default()
+    }
+
+    pub fn save_relays(&self, r: &[String]) -> Result<()> {
+        save_json(&self.dir.join("relais.json"), &r, false)
+    }
+
+    /// Salles d'une version précédente, reprises dans la configuration.
     pub fn rooms(&self) -> Vec<Room> {
         load_json(&self.dir.join("salles.json")).unwrap_or_default()
     }
 
-    pub fn save_rooms(&self, r: &[Room]) -> Result<()> {
-        save_json(&self.dir.join("salles.json"), &r, false)
+    pub fn config(&self) -> Option<SignedConfig> {
+        load_json(&self.dir.join("configuration.json")).ok()
+    }
+
+    pub fn save_config(&self, c: &SignedConfig) -> Result<()> {
+        save_json(&self.dir.join("configuration.json"), c, false)
     }
 
     pub fn lists(&self) -> Lists {

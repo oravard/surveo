@@ -5,7 +5,7 @@
   // d'espace ne ferme pas la séance, qu'un bandeau rappelle (ESPACE-4).
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
-  import { ui, selection, type DialogKind } from './store.svelte';
+  import { ui, selection, hasRight, type DialogKind } from './store.svelte';
   import TopBar from './TopBar.svelte';
   import Banners from './Banners.svelte';
   import Plan from './Plan.svelte';
@@ -60,8 +60,12 @@
     {:else}
       <section class="stage empty">
         <h2>Aucune salle</h2>
-        <p class="note">Créez la salle où vous faites cours : vous y placerez ensuite les postes comme dans la salle réelle.</p>
-        <div><button class="btn primary" onclick={() => show('room-new')}>Créer une salle</button></div>
+        {#if hasRight('technician')}
+          <p class="note">Créez la salle où vous faites cours : vous y placerez ensuite les postes comme dans la salle réelle.</p>
+          <div><button class="btn primary" onclick={() => show('room-new')}>Créer une salle</button></div>
+        {:else}
+          <p class="note">Les salles de l'établissement apparaîtront ici dès que cette console aura rejoint son relais. Un référent (rôle technicien) les crée.</p>
+        {/if}
       </section>
     {/if}
     <Panel {show} />

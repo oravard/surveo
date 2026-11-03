@@ -2,6 +2,8 @@
 import type { Alert } from "./Alert";
 import type { AuditView } from "./AuditView";
 import type { ClosureView } from "./ClosureView";
+import type { ConfigView } from "./ConfigView";
+import type { ConsolesView } from "./ConsolesView";
 import type { Library } from "./Library";
 import type { Limits } from "./Limits";
 import type { Lists } from "./Lists";
@@ -39,6 +41,11 @@ alerts: Array<Alert>,
  */
 lists: Lists, 
 /**
+ * Listes communes de l'établissement, proposées à côté de celles de
+ * l'enseignant (RECONF-8).
+ */
+common_lists: Lists, config: ConfigView, 
+/**
  * Modèles de TP et sondages de l'enseignant (MODELE-3, SONDAGE-6).
  */
 library: Library, 
@@ -50,6 +57,10 @@ rendus_dir: string, limits: Limits,
  * Mises à jour des postes, pour le rôle technicien (MAJ-5, MAJ-8).
  */
 updates: UpdatesView | null, 
+/**
+ * Consoles de l'établissement, pour le rôle établissement (PAIR-11).
+ */
+consoles: ConsolesView | null, 
 /**
  * Journal d'audit, la plus récente d'abord, pour le rôle
  * établissement (AUDIT-3).

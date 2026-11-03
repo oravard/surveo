@@ -17,16 +17,27 @@
 //! Chaque commande remise à un poste porte les rôles de la console
 //! émettrice, lus dans son certificat (CONF-3). Un poste d'une version
 //! plus ancienne du protocole ne reçoit que sa mise à jour (MAJ-6).
+//!
+//! Appairage (IMPL.md, 6.4) : une console du rôle établissement ouvre
+//! l'appairage ; le relais répond alors aux recherches d'une nouvelle
+//! console et remet chaque étape de l'échange à la console qui attend,
+//! sans rien y lire. Les consoles retirées (PAIR-5) sont déconnectées et
+//! refusées, d'après la liste signée la plus récente qu'il ait reçue.
+//!
+//! Configuration de l'établissement (IMPL.md, 7.6) : il garde la plus
+//! récente, signée par l'établissement, et la remet à chaque console qui
+//! arrive ; il remet les demandes de modification des autres consoles à la
+//! console qui l'embarque, qui tient la configuration (RECONF-7).
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use surveo_identity::{Identity, Role, Trust};
-use surveo_net::{discovery, handshake, Refused, WsMessage};
+use surveo_identity::{Identity, Revocations, Role, SignedConfig, Trust, Verified};
+use surveo_net::{discovery, handshake, Refused, ServerWs, WsMessage};
 use surveo_protocol::*;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Notify};
@@ -38,6 +49,8 @@ pub const PING_INTERVAL: Duration = Duration::from_secs(10);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Profondeur de la file de messages de contrôle de chaque client.
 const CONTROL_QUEUE: usize = 256;
+/// Motif d'une demande de modification sans console pour la recevoir.
+const NO_HOLDER: &str = "La console qui tient la configuration de l'établissement n'est pas connectée.";
 
 /// Trame remise à une console embarquée.
 #[derive(Debug, Clone)]
@@ -54,6 +67,8 @@ pub struct RelayConfig {
     /// Port UDP sur lequel répondre aux recherches des postes du réseau
     /// local ([`DISCOVERY_PORT`]) ; aucun : pas de réponse.
     pub discovery: Option<u16>,
+    /// Consoles retirées connues au démarrage (PAIR-5).
+    pub revocations: Option<Revocations>,
 }
 
 /// Relais en fonctionnement.
@@ -69,17 +84,33 @@ struct Inner {
     trust: Trust,
     peers: Mutex<Peers>,
     next_conn: AtomicU64,
+    revoked: Mutex<Option<Revocations>>,
+    /// Console qui attend un appairage (PAIR-1).
+    pairing: Mutex<Option<MemberId>>,
+    /// Vrai pendant un appairage : le relais répond alors aux recherches
+    /// d'une nouvelle console.
+    pairing_open: Arc<AtomicBool>,
+    /// Configuration de l'établissement la plus récente (RECONF-6).
+    config: Mutex<Option<SignedConfig>>,
+    /// Console qui embarque le relais : elle tient la configuration.
+    host: Mutex<Option<MemberId>>,
 }
 
 #[derive(Default)]
 struct Peers {
     agents: HashMap<MemberId, AgentPeer>,
     consoles: HashMap<MemberId, Peer>,
+    /// Connexions d'appairage en cours, et leur file vers la nouvelle
+    /// console.
+    pairings: HashMap<u64, mpsc::Sender<PairStep>>,
 }
 
 struct AgentPeer {
     presence: AgentPresence,
     peer: Peer,
+    /// Dernier état annoncé par le poste, remis à une console qui arrive
+    /// après lui (RELAIS-7).
+    status: Option<String>,
 }
 
 /// Une connexion vue du relais.
@@ -88,6 +119,8 @@ struct Peer {
     out: Outbox,
     /// Rôles d'une console, d'après son certificat (ROLE-1).
     rights: Vec<Right>,
+    /// Nom d'une console, d'après son certificat (PAIR-11).
+    name: String,
 }
 
 /// Un poste d'une version plus ancienne ne reçoit que sa mise à jour :
@@ -147,9 +180,14 @@ impl Relay {
             trust: cfg.trust,
             peers: Mutex::default(),
             next_conn: AtomicU64::new(1),
+            revoked: Mutex::new(cfg.revocations),
+            pairing: Mutex::new(None),
+            pairing_open: Arc::new(AtomicBool::new(false)),
+            config: Mutex::new(None),
+            host: Mutex::new(None),
         });
         let discovery_error = if let Some(udp) = cfg.discovery {
-            match discovery::respond(inner.trust.etab_id().to_string(), port, udp).await {
+            match discovery::respond(inner.trust.etab_id().to_string(), port, udp, inner.pairing_open.clone()).await {
                 Ok(_) => None,
                 Err(e) => {
                     log::warn!("recherche locale indisponible : {e:#}");
@@ -166,8 +204,9 @@ impl Relay {
                 let Ok((tcp, addr)) = listener.accept().await else { continue };
                 let (st, acceptor) = (st.clone(), acceptor.clone());
                 tokio::spawn(async move {
-                    match handshake::accept(tcp, &acceptor, &st.me, &st.trust).await {
-                        Ok(a) => st.serve(a).await,
+                    match handshake::accept(tcp, &acceptor, &st.me, &st.trust, st.as_ref()).await {
+                        Ok(handshake::Incoming::Member(a)) => st.serve(a).await,
+                        Ok(handshake::Incoming::Pairing { ws, spake }) => st.serve_pairing(ws, spake).await,
                         Err(e) => {
                             if let Some(r) = e.downcast_ref::<Refused>() {
                                 log::warn!("connexion de {addr} refusée : {}", r.0);
@@ -198,11 +237,13 @@ impl Relay {
     }
 
     /// Attache une console embarquée (RELAIS-1, relais dans la classe),
-    /// avec ses rôles. Elle reçoit les mêmes trames qu'une console
-    /// distante.
-    pub fn attach_console(&self, member: &str, rights: &[Right]) -> LocalConsole {
+    /// avec son nom et ses rôles. Elle reçoit les mêmes trames qu'une
+    /// console distante, et les demandes de modification de la
+    /// configuration des autres consoles (RECONF-7).
+    pub fn attach_console(&self, member: &str, name: &str, rights: &[Right]) -> LocalConsole {
+        *self.inner.host.lock().unwrap() = Some(member.to_string());
         let (out, rx) = new_outbox();
-        let conn = self.inner.register_console(member, rights.to_vec(), out.clone());
+        let conn = self.inner.register_console(member, name, rights.to_vec(), out.clone());
         let (tx, frames) = mpsc::channel(CONTROL_QUEUE);
         let st = self.inner.clone();
         let member = member.to_string();
@@ -241,7 +282,55 @@ impl LocalSender {
     }
 }
 
+impl handshake::Gate for Inner {
+    fn admit(&self, peer: &Verified) -> Result<()> {
+        if peer.role == Role::Console && self.revoked.lock().unwrap().as_ref().is_some_and(|r| r.contains(&peer.member)) {
+            bail!("console retirée de l'établissement");
+        }
+        Ok(())
+    }
+
+    fn pairing(&self) -> bool {
+        self.pairing.lock().unwrap().is_some()
+    }
+}
+
 impl Inner {
+    /// Connexion d'une nouvelle console à appairer : chaque étape va à la
+    /// console qui attend l'appairage, et sa réponse revient ici, jusqu'à
+    /// la dernière (IMPL.md, 6.4).
+    async fn serve_pairing(self: Arc<Self>, ws: ServerWs, spake: String) {
+        let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
+        let (tx, mut rx) = mpsc::channel(4);
+        let Some(owner) = self.pairing.lock().unwrap().clone() else { return };
+        self.peers.lock().unwrap().pairings.insert(conn, tx);
+        log::info!("appairage d'une nouvelle console (connexion {conn})");
+        self.to_console(&owner, &ToConsole::Pair { conn, step: PairStep::Start { spake } });
+        let (mut sink, mut stream) = ws.split();
+        let deadline = tokio::time::Instant::now() + handshake::PAIRING_TIMEOUT;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => break,
+                step = rx.recv() => {
+                    let Some(step) = step else { break };
+                    if sink.send(WsMessage::Text(handshake::pair_step_frame(&step).into())).await.is_err() || step.last() {
+                        break;
+                    }
+                }
+                m = stream.next() => {
+                    let Some(Ok(WsMessage::Text(t))) = m else {
+                        if matches!(m, Some(Ok(WsMessage::Ping(_) | WsMessage::Pong(_)))) { continue }
+                        break;
+                    };
+                    let (Some(step), Some(owner)) = (handshake::parse_pair_step(t.as_str()), self.pairing.lock().unwrap().clone()) else { break };
+                    self.to_console(&owner, &ToConsole::Pair { conn, step });
+                }
+            }
+        }
+        self.peers.lock().unwrap().pairings.remove(&conn);
+        let _ = sink.close().await;
+    }
+
     async fn serve(self: Arc<Self>, a: handshake::Accepted) {
         let (sink, mut stream) = a.ws.split();
         let (out, rx) = new_outbox();
@@ -252,7 +341,7 @@ impl Inner {
                 let presence = AgentPresence { member: member.clone(), room: a.peer.room.clone(), info: a.info.expect("poste décrit"), protocol: a.protocol };
                 self.register_agent(presence, out.clone())
             }
-            _ => self.register_console(&member, a.peer.rights.clone(), out.clone()),
+            _ => self.register_console(&member, &a.peer.name, a.peer.rights.clone(), out.clone()),
         };
         let closed = out.closed.clone();
         let writer = tokio::spawn(pump(rx, out, Dest::Ws(sink)));
@@ -273,7 +362,16 @@ impl Inner {
             match (role, msg) {
                 (Role::Agent, WsMessage::Binary(b)) => self.from_agent_binary(&member, &b),
                 (Role::Agent, WsMessage::Text(t)) => match serde_json::from_str::<AgentMsg>(t.as_str()) {
-                    Ok(m) => self.to_consoles(&ToConsole::FromAgent { from: member.clone(), msg: m }),
+                    Ok(m) => {
+                        let msg = ToConsole::FromAgent { from: member.clone(), msg: m };
+                        if matches!(msg, ToConsole::FromAgent { msg: AgentMsg::Status { .. }, .. }) {
+                            let text = serde_json::to_string(&msg).unwrap();
+                            if let Some(a) = self.peers.lock().unwrap().agents.get_mut(&member).filter(|a| a.peer.conn == conn) {
+                                a.status = Some(text);
+                            }
+                        }
+                        self.to_consoles(&msg)
+                    }
                     Err(e) => log::debug!("{member} : message illisible ({e})"),
                 },
                 (Role::Console, WsMessage::Text(t)) => match serde_json::from_str::<FromConsole>(t.as_str()) {
@@ -297,7 +395,7 @@ impl Inner {
         let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
         let member = presence.member.clone();
         let notice = ToConsole::Online { agent: presence.clone() };
-        let old = self.peers.lock().unwrap().agents.insert(member.clone(), AgentPeer { presence, peer: Peer { conn, out, rights: vec![] } });
+        let old = self.peers.lock().unwrap().agents.insert(member.clone(), AgentPeer { presence, peer: Peer { conn, out, rights: vec![], name: String::new() }, status: None });
         // Un poste qui se reconnecte remplace son ancienne connexion.
         if let Some(old) = old {
             old.peer.out.closed.cancel();
@@ -323,21 +421,67 @@ impl Inner {
         }
     }
 
-    fn register_console(&self, member: &str, rights: Vec<Right>, out: Outbox) -> u64 {
+    fn register_console(&self, member: &str, name: &str, rights: Vec<Right>, out: Outbox) -> u64 {
         let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
-        let mut p = self.peers.lock().unwrap();
-        let roster = ToConsole::Roster { agents: p.agents.values().map(|a| a.presence.clone()).collect() };
-        let _ = out.control.try_send(Frame::Text(serde_json::to_string(&roster).unwrap()));
-        if let Some(old) = p.consoles.insert(member.to_string(), Peer { conn, out, rights }) {
-            old.out.closed.cancel();
+        {
+            let mut p = self.peers.lock().unwrap();
+            let roster = ToConsole::Roster { agents: p.agents.values().map(|a| a.presence.clone()).collect() };
+            let _ = out.control.try_send(Frame::Text(serde_json::to_string(&roster).unwrap()));
+            for status in p.agents.values().filter_map(|a| a.status.clone()) {
+                let _ = out.control.try_send(Frame::Text(status));
+            }
+            if let Some(r) = self.revoked.lock().unwrap().as_ref() {
+                let revoked = ToConsole::Revoked { revocations: serde_json::to_string(r).unwrap() };
+                let _ = out.control.try_send(Frame::Text(serde_json::to_string(&revoked).unwrap()));
+            }
+            if let Some(c) = self.config.lock().unwrap().as_ref() {
+                let config = ToConsole::Config { config: serde_json::to_string(c).unwrap() };
+                let _ = out.control.try_send(Frame::Text(serde_json::to_string(&config).unwrap()));
+            }
+            if let Some(old) = p.consoles.insert(member.to_string(), Peer { conn, out, rights, name: name.into() }) {
+                old.out.closed.cancel();
+            }
         }
+        log::info!("console {member} ({name}) connectée");
+        self.consoles_changed();
         conn
     }
 
     fn unregister_console(&self, member: &str, conn: u64) {
-        let mut p = self.peers.lock().unwrap();
-        if p.consoles.get(member).is_some_and(|c| c.conn == conn) {
-            p.consoles.remove(member);
+        let removed = {
+            let mut p = self.peers.lock().unwrap();
+            let mine = p.consoles.get(member).is_some_and(|c| c.conn == conn);
+            if mine {
+                p.consoles.remove(member);
+            }
+            mine
+        };
+        if removed {
+            let mut pairing = self.pairing.lock().unwrap();
+            if pairing.as_deref() == Some(member) {
+                *pairing = None;
+                self.pairing_open.store(false, Ordering::Relaxed);
+            }
+            drop(pairing);
+            self.consoles_changed();
+        }
+    }
+
+    /// Dit aux consoles lesquelles sont connectées (PAIR-11).
+    fn consoles_changed(&self) {
+        let mut consoles: Vec<ConsolePresence> = {
+            let p = self.peers.lock().unwrap();
+            p.consoles.iter().map(|(m, c)| ConsolePresence { member: m.clone(), name: c.name.clone(), rights: c.rights.clone() }).collect()
+        };
+        consoles.sort_by(|a, b| a.member.cmp(&b.member));
+        self.to_consoles(&ToConsole::Consoles { consoles });
+    }
+
+    fn to_console(&self, member: &str, m: &ToConsole) {
+        if let Some(c) = self.peers.lock().unwrap().consoles.get(member) {
+            if c.out.control.try_send(Frame::Text(serde_json::to_string(m).unwrap())).is_err() {
+                log::warn!("console {member} saturée : message perdu");
+            }
         }
     }
 
@@ -351,10 +495,98 @@ impl Inner {
     }
 
     fn from_console(&self, console: &str, m: &FromConsole) {
-        let FromConsole::Send { id, to, cmd } = m;
+        match m {
+            FromConsole::Send { id, to, cmd } => self.command(console, *id, to, cmd),
+            FromConsole::PairWindow { open } => {
+                let allowed = self.peers.lock().unwrap().consoles.get(console).is_some_and(|c| c.rights.contains(&Right::Establishment));
+                let mut pairing = self.pairing.lock().unwrap();
+                if *open && allowed {
+                    *pairing = Some(console.to_string());
+                } else if pairing.as_deref() == Some(console) {
+                    *pairing = None;
+                }
+                self.pairing_open.store(pairing.is_some(), Ordering::Relaxed);
+            }
+            FromConsole::Pair { conn, step } => {
+                if self.pairing.lock().unwrap().as_deref() != Some(console) {
+                    return;
+                }
+                if let Some(tx) = self.peers.lock().unwrap().pairings.get(conn) {
+                    let _ = tx.try_send(step.clone());
+                }
+            }
+            FromConsole::Revoke { revocations } => self.revoke(revocations),
+            FromConsole::Config { config } => self.config(config),
+            FromConsole::Edit { id, edit } => {
+                let host = self.host.lock().unwrap().clone().filter(|h| h != console);
+                let forward = {
+                    let p = self.peers.lock().unwrap();
+                    let sender = p.consoles.get(console);
+                    host.filter(|h| p.consoles.contains_key(h)).zip(sender.map(|c| (c.name.clone(), c.rights.clone())))
+                };
+                match forward {
+                    Some((h, (name, rights))) => self.to_console(&h, &ToConsole::Edit { from: console.to_string(), name, rights, id: *id, edit: edit.clone() }),
+                    None => self.to_console(console, &ToConsole::Edited { id: *id, error: Some(NO_HOLDER.into()) }),
+                }
+            }
+            FromConsole::Edited { to, id, error } => {
+                if self.host.lock().unwrap().as_deref() == Some(console) {
+                    self.to_console(to, &ToConsole::Edited { id: *id, error: error.clone() });
+                }
+            }
+        }
+    }
+
+    /// Nouvelle configuration de l'établissement : vérifiée, gardée si elle
+    /// est plus récente, remise à toutes les consoles (RECONF-6).
+    fn config(&self, text: &str) {
+        let c = match serde_json::from_str::<SignedConfig>(text).map_err(anyhow::Error::from).and_then(|c| c.verify(&self.trust).map(|_| c)) {
+            Ok(c) => c,
+            Err(e) => {
+                log::warn!("configuration écartée : {e:#}");
+                return;
+            }
+        };
+        {
+            let mut cur = self.config.lock().unwrap();
+            if cur.as_ref().is_some_and(|x| x.serial >= c.serial) {
+                return;
+            }
+            *cur = Some(c);
+        }
+        self.to_consoles(&ToConsole::Config { config: text.to_string() });
+    }
+
+    /// Nouvelle liste des consoles retirées : vérifiée, gardée si elle est
+    /// plus récente, appliquée aux consoles connectées (PAIR-5).
+    fn revoke(&self, text: &str) {
+        let r = match serde_json::from_str::<Revocations>(text).map_err(anyhow::Error::from).and_then(|r| r.verify(&self.trust).map(|_| r)) {
+            Ok(r) => r,
+            Err(e) => {
+                log::warn!("liste de retraits écartée : {e:#}");
+                return;
+            }
+        };
+        {
+            let mut cur = self.revoked.lock().unwrap();
+            if cur.as_ref().is_some_and(|c| c.serial >= r.serial) {
+                return;
+            }
+            *cur = Some(r.clone());
+        }
+        for m in &r.members {
+            if let Some(c) = self.peers.lock().unwrap().consoles.get(m) {
+                log::info!("console {m} retirée de l'établissement : déconnectée");
+                c.out.closed.cancel();
+            }
+        }
+        self.to_consoles(&ToConsole::Revoked { revocations: text.to_string() });
+    }
+
+    fn command(&self, console: &str, id: u64, to: &Target, cmd: &Command) {
         let peers = self.peers.lock().unwrap();
         let rights = peers.consoles.get(console).map(|c| c.rights.clone()).unwrap_or_default();
-        let text = serde_json::to_string(&ToAgent::Command { from: console.to_string(), rights, id: *id, cmd: cmd.clone() }).unwrap();
+        let text = serde_json::to_string(&ToAgent::Command { from: console.to_string(), rights, id, cmd: cmd.clone() }).unwrap();
         let targets = peers.agents.values().filter(|a| deliverable(&a.presence, cmd)).filter(|a| match to {
             Target::All => true,
             Target::Room(r) => a.presence.room.as_ref() == Some(r),

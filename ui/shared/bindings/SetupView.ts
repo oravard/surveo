@@ -6,4 +6,13 @@ export type SetupView = { etab_name: string, teacher: string,
  * Rôles de cette console (ROLE-1) : elle n'expose que leurs fonctions
  * (ROLE-3).
  */
-rights: Array<Right>, version: string, };
+rights: Array<Right>, version: string, 
+/**
+ * Elle détient la clé d'établissement (PAIR-10).
+ */
+holds_key: boolean, 
+/**
+ * Elle porte le relais de l'établissement ; sinon elle se joint à
+ * celui d'une autre console (RELAIS-7).
+ */
+hosts_relay: boolean, };

@@ -1128,8 +1128,9 @@ nécessaire.
 ### 6.5 Appairer une console
 
 - **PAIR-1** — Pour autoriser une nouvelle console, un détenteur du rôle
-  établissement ou technicien engendre un code d'appairage, court et à
-  durée de vie limitée.
+  établissement engendre un code d'appairage, court et à durée de vie
+  limitée (PAIR-10 ; le rôle technicien seul n'y suffit plus, décision
+  du 3 novembre 2026).
 - **PAIR-2** — La nouvelle console saisit ce code et devient autorisée,
   avec le ou les rôles que le code accorde.
 - **PAIR-3** — Par défaut, un code n'accorde que le rôle enseignant. Les
@@ -1143,6 +1144,29 @@ nécessaire.
   Celle-ci n'est alors plus obéie par les postes (CONF-3).
 - **PAIR-6** — Les appairages et retraits sont consignés au journal
   d'audit (6.7).
+- **PAIR-7** — Le code compte huit caractères (`K7QM-4TZP`), sans
+  caractère ambigu (ni 0, ni O, ni 1, ni I). Il vaut dix minutes et une
+  seule console ; trois saisies erronées l'annulent. La console qui l'a
+  engendré montre le code, les rôles qu'il accorde, le temps qui lui
+  reste et l'adresse du relais, et dit quand une console l'a utilisé.
+- **PAIR-8** — Pour rejoindre un établissement, la nouvelle console
+  demande le code et le nom de l'enseignant. Elle trouve le relais par
+  une recherche sur le réseau local, ou par l'adresse indiquée à côté du
+  code. Un code erroné est refusé sans rien révéler : « Code d'appairage
+  incorrect ou expiré. »
+- **PAIR-9** — Le code ne se devine pas en écoutant le réseau : l'échange
+  ne prouve la connaissance du code qu'à celui qui le connaît, et chaque
+  essai d'un intrus compte parmi les trois saisies permises.
+- **PAIR-10** — Accorder le rôle établissement remet aussi à la nouvelle
+  console la clé d'établissement : elle peut à son tour appairer, retirer
+  et préparer des paquets d'installation. Appairer demande la clé ; c'est
+  donc le rôle établissement qui l'ouvre.
+- **PAIR-11** — L'espace Administrer liste, pour le rôle établissement,
+  les consoles de l'établissement : nom, rôles, date d'appairage,
+  connectée ou non, retirée. Retirer une console demande une
+  confirmation ; la console retirée est aussitôt déconnectée, puis
+  refusée avec le motif « console retirée de l'établissement ». La liste
+  des consoles retirées est signée par la clé d'établissement.
 
 ### 6.6 Plusieurs consoles sur une séance
 
@@ -1157,6 +1181,11 @@ nécessaire.
 - **MULTI-4** — Tout ce que fait une console sur la séance reste soumis à
   la transparence (MAIT-1) et au journal d'audit pour les rôles
   technicien et établissement.
+- **MULTI-5** — Tant que les consoles ne se joignent pas à une même
+  séance, une console n'ouvre pas de séance dans une salle où une autre
+  en conduit une : « Une séance est déjà ouverte dans cette salle par une
+  autre console. » Elle ne touche ni aux postes, ni aux rendus, ni aux
+  messages d'une séance qu'elle n'a pas ouverte.
 
 ### 6.7 Journal d'audit
 
@@ -1221,6 +1250,28 @@ nécessaire.
   tranches). Le journal d'audit consigne aussi l'ouverture et la clôture
   des séances et l'enregistrement d'un paquet d'installation ; il
   s'exporte en CSV (AUDITC-3).
+- 3 novembre 2026, au début de la tranche 6 (IMPL.md, 6.4), choix de
+  l'utilisateur :
+  - la tranche 6 se limite à l'appairage, au retrait et à la console
+    jointe au relais d'une autre ; la configuration signée poussée
+    (plans et listes communes partagés), plusieurs consoles sur une
+    séance et la mise à jour des consoles viennent ensuite ;
+  - le rôle établissement accordé par un code remet la clé
+    d'établissement (PAIR-10). Appairer demande donc ce rôle, et non
+    plus le rôle technicien seul (PAIR-1, ROLE-1) ;
+  - une seule console porte le relais de l'établissement ; les consoles
+    appairées s'y joignent (RELAIS-7) ;
+  - en attendant la configuration partagée, la nouvelle console reçoit
+    à l'appairage une copie des salles et des plans de celle qui l'a
+    appairée.
+  PAIR-7 à PAIR-11 et MULTI-5 sont proposés avec la tranche. Retirer une
+  console qui détient la clé d'établissement ne l'empêche pas de
+  fabriquer d'autres membres : seule une nouvelle clé l'écarterait
+  (question ouverte ci-dessous).
+- 3 novembre 2026, à la tranche 7 (IMPL.md, 7.6) : la copie des salles
+  remise à l'appairage est remplacée par la configuration de
+  l'établissement, partagée par toutes ses consoles (RECONF-6). Plusieurs
+  consoles sur une séance viennent à la tranche 8.
 
 ### 6.10 Questions ouvertes
 
@@ -1228,6 +1279,11 @@ nécessaire.
   dispositif de son lycée garde-t-il ses salles et ses séances ?
 - Perte de la clé d'établissement : quelle procédure de récupération,
   sans introduire de porte dérobée ?
+- Console retirée qui détenait la clé d'établissement (PAIR-10) :
+  changer de clé, et donc réinstaller les postes, ou accepter le risque ?
+- Un technicien sans le rôle établissement doit-il pouvoir appairer
+  (ROLE-1), par exemple en demandant la signature à une console qui
+  détient la clé ?
 - Un relais hébergé doit-il pouvoir prouver à un établissement qu'il ne
   lit pas ses flux (chiffrement de bout en bout entre consoles et
   postes) ?
@@ -1320,6 +1376,11 @@ intervenir poste par poste.
   pare-feu, accordée une fois par un administrateur ou par le service
   informatique. Quand elle manque, la console le signale à l'enseignant
   et propose un relais d'établissement ou hébergé.
+- **RELAIS-7** — Un établissement n'a qu'un relais à la fois. Une console
+  appairée n'active pas le relais intégré : elle se joint au relais de
+  l'établissement, qu'elle retrouve comme un poste (DECOUV-1), et dit à
+  quel relais elle est jointe et si elle l'est. Les mises à jour des
+  postes viennent de la console qui porte le relais.
 
 ### 7.4 Découverte du relais
 
@@ -1358,7 +1419,29 @@ intervenir poste par poste.
   des listes communes passe aussi par une configuration poussée, sans
   réinstallation.
 - **RECONF-5** — Les reconfigurations sont consignées au journal d'audit
-  (AUDIT-1).
+  (AUDIT-1) : création d'une salle, taille de son plan, listes communes,
+  avec le nom de la console qui les a faites. Placer un poste sur le plan
+  (SALLE-3) n'y entre pas.
+- **RECONF-6** — Les salles, leurs plans et les listes communes forment
+  la **configuration de l'établissement**. La console qui porte le
+  relais (RELAIS-7) la tient et la signe avec la clé d'établissement ;
+  chaque console de l'établissement en reçoit la dernière version et la
+  garde. Toutes voient ainsi les mêmes salles, les mêmes plans et les
+  mêmes numéros de poste (SALLE-2, SALLE-4).
+- **RECONF-7** — Une console jointe modifie la configuration en le
+  demandant à la console qui porte le relais, qui vérifie ses rôles :
+  placer un poste sur le plan relève de l'enseignant (SALLE-3) ; créer
+  une salle et changer la taille de son plan, du technicien (ROLE-1) ;
+  les listes communes, de l'établissement (ROLE-1). Une demande refusée
+  le dit, avec le motif : « Le poste n'a pas été déplacé », « La console
+  de Mme Martin n'a pas le rôle technicien ». Sans liaison au relais,
+  une console jointe ne modifie rien : « Cette console n'est pas reliée
+  au relais de l'établissement. »
+- **RECONF-8** — Les listes communes de sites et d'applications
+  interdites sont proposées à chaque enseignant à côté de ses propres
+  listes (WEB-4, APP-4), sous « De l'établissement ». Seul le rôle
+  établissement en enregistre ou en supprime ; ses propres listes
+  restent celles de l'enseignant.
 
 ### 7.6 Mises à jour
 
@@ -1484,6 +1567,30 @@ intervenir poste par poste.
   - la console ne se met pas encore à jour elle-même : cela viendra
     avec les consoles jointes (tranche 6), où une console reçoit une
     version d'une autre.
+- 3 novembre 2026, à la tranche 6 (IMPL.md, 6.4), choix de
+  l'utilisateur : un seul relais par établissement, porté par une
+  console ; les consoles appairées s'y joignent (RELAIS-7). La mise à
+  jour des consoles passe à la tranche suivante, avec la configuration
+  partagée.
+- 3 novembre 2026, au début de l'étape 7 (IMPL.md, 7.6), découpage
+  laissé au choix de la réalisation par l'utilisateur : l'étape
+  « Plusieurs consoles » est coupée en trois tranches. La tranche 7 fait
+  la configuration de l'établissement partagée entre consoles (RECONF-4
+  à RECONF-8 pour les salles, les plans et les listes communes) ; la
+  tranche 8, plusieurs consoles sur une séance (MULTI-1 à MULTI-4) ; la
+  tranche 9, la mise à jour des consoles (MAJ-1). La configuration de
+  poste poussée aux agents (RECONF-1 à RECONF-3 : changer de relais, un
+  poste éteint qui retrouve le nouveau) vient avec le relais
+  d'établissement, quand il y aura un autre relais où basculer. RECONF-5
+  à RECONF-8 sont proposés avec la tranche 7 :
+  - la configuration est tenue par une seule console, celle qui porte
+    le relais, qui détient la clé d'établissement : pas de conflit entre
+    deux modifications, et les postes sont numérotés une seule fois ;
+  - placer un poste reste un geste de l'enseignant (SALLE-3) ; créer une
+    salle ou changer la taille de son plan demande le rôle technicien
+    (ROLE-1, ROLE-3) ;
+  - les listes communes s'ajoutent aux listes de l'enseignant, qui
+    restent les siennes (WEB-4, APP-4).
 
 ### 7.10 Questions ouvertes
 
@@ -1499,6 +1606,9 @@ intervenir poste par poste.
   publiques, dans l'esprit open source ?
 - Un même poste physique peut-il porter deux rattachements (deux
   établissements partageant une salle) ?
+- Avec un relais d'établissement autonome, qui ne détient pas la clé
+  d'établissement, quelle console tiendra la configuration (RECONF-6) :
+  une console désignée, ou toute console qui détient la clé ?
 
 ---
 

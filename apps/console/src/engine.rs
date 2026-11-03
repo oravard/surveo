@@ -1,8 +1,16 @@
 //! Salles, séance, restrictions et retours poste par poste (SPEC.md,
 //! chap. 1, 2, 9.5) ; la pédagogie (chap. 3) est dans [`peda`], la
 //! communication (chap. 4) dans [`comm`], les mises à jour des postes
-//! (7.6) dans [`update`]. Les actions sensibles sont consignées au journal
-//! d'audit (AUDIT-1), que lit le rôle établissement.
+//! (7.6) dans [`update`], les consoles de l'établissement (6.5) dans
+//! [`consoles`], la configuration de l'établissement — salles, plans et
+//! listes communes (RECONF-6) — dans [`config`]. Les actions sensibles
+//! sont consignées au journal d'audit (AUDIT-1), que lit le rôle
+//! établissement.
+//!
+//! Plusieurs consoles peuvent partager un relais (RELAIS-7) : chacune ne
+//! touche qu'à la séance qu'elle a ouverte (MULTI-5), et ses commandes
+//! portent des numéros tirés au hasard, pour qu'elle ne prenne pas pour
+//! siennes les réponses faites à une autre.
 //!
 //! Le moteur est synchrone et ne connaît ni l'interface ni le réseau :
 //! il reçoit les messages du relais ([`Engine::handle`]), les gestes de
@@ -11,18 +19,20 @@
 //! [`Engine::tick`] pour les échéances.
 
 mod comm;
+mod config;
+mod consoles;
 mod peda;
 mod update;
 
 pub use update::{load_packages, AgentUpdate, CONSOLE_VERSION};
 
 use crate::library::Library;
-use crate::store::{AppList, Archive, ExamState, JournalEntry, Lists, Pos, Profile, Room, Session, SessionRestrictions, SiteList, Station, Store, UpdatePolicy};
+use crate::store::{AppList, Archive, ExamState, JournalEntry, Lists, PairedConsole, Pos, Profile, Room, Session, SessionRestrictions, SiteList, Station, Store, UpdatePolicy};
 use crate::view::*;
 use crate::*;
 use anyhow::{anyhow, bail, ensure, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use surveo_identity::{new_member_id, random_id, Establishment, Identity, Role, Trust};
+use surveo_identity::{new_member_id, random_id, Establishment, Identity, Revocations, Role, SignedConfig, Trust};
 use surveo_protocol::*;
 
 /// Envoi des commandes vers les postes, par le relais.
@@ -40,6 +50,18 @@ impl Link for surveo_relay_core::LocalSender {
     fn send_binary(&self, frame: &[u8]) {
         surveo_relay_core::LocalSender::send_binary(self, frame)
     }
+}
+
+/// De quoi démarrer le relais intégré et y attacher la console (RELAIS-1).
+pub struct RelaySetup {
+    pub relay: Identity,
+    pub trust: Trust,
+    pub console: MemberId,
+    /// Nom de la console, que les autres consoles voient (PAIR-11).
+    pub name: String,
+    pub rights: Vec<Right>,
+    /// Consoles retirées, que le relais refuse (PAIR-5).
+    pub revocations: Option<Revocations>,
 }
 
 /// Un poste connecté au relais.
@@ -121,9 +143,22 @@ struct Closure {
 
 pub struct Engine {
     store: Store,
+    /// Clé d'établissement, si cette console la détient (PAIR-10).
     etab: Option<Establishment>,
+    trust: Option<Trust>,
     profile: Option<Profile>,
+    /// Salles et plans de la configuration de l'établissement (RECONF-6).
     rooms: Vec<Room>,
+    /// Listes communes de l'établissement (RECONF-8).
+    common: Lists,
+    /// Configuration signée la plus récente, d'où viennent `rooms` et
+    /// `common`.
+    config: Option<SignedConfig>,
+    /// Modifications demandées à la console qui tient la configuration, en
+    /// attente de sa réponse (RECONF-7).
+    edits: HashMap<u64, ConfigEdit>,
+    /// Salle demandée par cette console, choisie dès qu'elle arrive.
+    awaited_room: Option<RoomId>,
     room: Option<RoomId>,
     session: Option<Session>,
     online: HashMap<MemberId, Online>,
@@ -168,6 +203,15 @@ pub struct Engine {
     update_ids: HashMap<u64, MemberId>,
     /// Dernières entrées du journal d'audit, la plus récente d'abord.
     audit: VecDeque<JournalEntry>,
+    /// Code d'appairage en attente (PAIR-1).
+    pairing: Option<consoles::Pairing>,
+    /// Consoles appairées par celle-ci, et consoles retirées (PAIR-11).
+    paired: Vec<PairedConsole>,
+    revocations: Option<Revocations>,
+    /// Consoles connectées au relais.
+    consoles: Vec<ConsolePresence>,
+    /// Console jointe : adresses du relais de l'établissement.
+    relays: Vec<String>,
     /// État du relais intégré, tenu par l'application.
     pub relay: RelayView,
     notices: Vec<Notice>,
@@ -220,6 +264,11 @@ impl Engine {
     pub fn new(store: Store, now: u64) -> Result<Self> {
         let etab = store.establishment().map(|f| Establishment::from_file(&f)).transpose()?;
         let mut profile = store.profile();
+        let trust = match (&etab, profile.as_ref().and_then(|p| p.etab.clone())) {
+            (Some(e), _) => Some(e.trust()),
+            (None, Some(public)) => Some(Trust::new(public)?),
+            (None, None) => None,
+        };
         // Une console d'avant les rôles, qui a créé l'établissement, reçoit
         // les trois (CONF-1).
         if let (Some(etab), Some(p)) = (&etab, profile.as_mut()) {
@@ -229,7 +278,7 @@ impl Engine {
                 store.save_profile(p)?;
             }
         }
-        let rooms = store.rooms();
+        let (rooms, common, config) = Self::load_config(&store, trust.as_ref());
         // Une séance dont l'échéance est passée pendant que la console était
         // fermée est terminée : les postes l'ont quittée d'eux-mêmes.
         let session = store.session().filter(|s| now < s.end_ms + MARGIN_MS);
@@ -242,11 +291,17 @@ impl Engine {
         let archive = store.archive();
         let policy = store.update_policy();
         let audit = store.journal().into_iter().rev().take(AUDIT_SHOWN).collect();
-        let e = Self {
+        let (paired, revocations, relays) = (store.paired(), store.revocations(), store.relays());
+        let mut e = Self {
             store,
             etab,
+            trust,
             profile,
             rooms,
+            common,
+            config,
+            edits: HashMap::new(),
+            awaited_room: None,
             room,
             session,
             online: HashMap::new(),
@@ -267,22 +322,33 @@ impl Engine {
             said: HashMap::new(),
             help_sent: HashMap::new(),
             link: None,
-            next_id: 1,
+            // Au hasard, sous 2^52 pour rester exact en JavaScript.
+            next_id: u64::from_str_radix(&random_id()[..13], 16).unwrap_or(0) + 1,
             packages: vec![],
             package_problems: vec![],
             policy,
             tracks: HashMap::new(),
             update_ids: HashMap::new(),
             audit,
+            pairing: None,
+            paired,
+            revocations,
+            consoles: Vec::new(),
+            relays,
             relay: RelayView::default(),
             notices: Vec::new(),
         };
         e.sweep_blobs();
+        // La console qui porte le relais tient la configuration ; celle d'une
+        // version précédente la tire de ses salles (`salles.json`).
+        if e.config.is_none() && e.hosts_relay() {
+            e.config_changed();
+        }
         Ok(e)
     }
 
     pub fn is_set_up(&self) -> bool {
-        self.etab.is_some() && self.profile.is_some()
+        self.trust.is_some() && self.profile.is_some()
     }
 
     /// Création d'un établissement, localement et sans réseau (CONF-1,
@@ -296,24 +362,34 @@ impl Engine {
         let etab = Establishment::create(etab_name);
         let profile = Profile {
             teacher: teacher.into(),
-            console: etab.issue_console(&new_member_id("console"), &Right::ALL).to_file(),
-            relay: etab.issue(&new_member_id("relais"), Role::Relay).to_file(),
+            console: etab.issue_console(&new_member_id("console"), teacher, &Right::ALL).to_file(),
+            relay: Some(etab.issue(&new_member_id("relais"), Role::Relay).to_file()),
+            etab: None,
         };
         self.store.save_establishment(&etab.to_file())?;
         self.store.save_profile(&profile)?;
+        self.trust = Some(etab.trust());
         self.etab = Some(etab);
         self.profile = Some(profile);
+        self.config_changed();
         self.audit("Établissement créé", etab_name, now_ms());
         Ok(())
     }
 
-    /// Identités du relais intégré et de la console, confiance commune, et
-    /// rôles de la console, que le relais joint à ses commandes (CONF-3).
-    pub fn relay_identity(&self) -> Option<(Identity, Trust, MemberId, Vec<Right>)> {
-        let (etab, p) = (self.etab.as_ref()?, self.profile.as_ref()?);
-        let relay = Identity::from_file(&p.relay).ok()?;
+    /// De quoi démarrer le relais intégré et y attacher la console ; rien
+    /// pour une console jointe au relais d'une autre (RELAIS-7).
+    pub fn relay_setup(&self) -> Option<RelaySetup> {
+        let p = self.profile.as_ref()?;
+        let relay = Identity::from_file(p.relay.as_ref()?).ok()?;
         let cert = &p.console.credential.cert;
-        Some((relay, etab.trust(), cert.member.clone(), cert.rights.clone()))
+        Some(RelaySetup {
+            relay,
+            trust: self.trust.clone()?,
+            console: cert.member.clone(),
+            name: if cert.name.is_empty() { p.teacher.clone() } else { cert.name.clone() },
+            rights: cert.rights.clone(),
+            revocations: self.revocations.clone(),
+        })
     }
 
     /// Rôles de cette console (ROLE-1) : elle n'expose que leurs fonctions
@@ -331,6 +407,13 @@ impl Engine {
     /// quoi, quand, sur quoi, et la séance en cours s'il y en a une.
     fn audit(&mut self, action: &str, target: &str, now: u64) {
         let teacher = self.profile.as_ref().map(|p| p.teacher.clone()).unwrap_or_default();
+        self.audit_by(&teacher, action, target, now);
+    }
+
+    /// Consigne une action d'une autre console, faite ici en son nom
+    /// (RECONF-5).
+    fn audit_by(&mut self, who: &str, action: &str, target: &str, now: u64) {
+        let teacher = who.to_string();
         let (room, session) = match &self.session {
             Some(s) => (self.room_name(&s.room), s.id.clone()),
             None => (String::new(), String::new()),
@@ -359,8 +442,11 @@ impl Engine {
         Ok(out)
     }
 
+    /// Relie la console au relais ; celle qui le porte lui donne la
+    /// configuration de l'établissement (RECONF-6).
     pub fn attach(&mut self, link: Box<dyn Link>) {
         self.link = Some(link);
+        self.send_config();
     }
 
     pub fn take_notices(&mut self) -> Vec<Notice> {
@@ -374,6 +460,12 @@ impl Engine {
     fn alert(&mut self, now: u64, member: &str, lost: bool) {
         self.alerts.push_front(Exit { at_ms: now, member: member.into(), lost: lost.then_some(None) });
         self.alerts.truncate(20);
+    }
+
+    fn send_raw(&self, m: FromConsole) {
+        if let Some(link) = &self.link {
+            link.send(&m);
+        }
     }
 
     fn send(&mut self, to: Target, cmd: Command) -> u64 {
@@ -452,8 +544,15 @@ impl Engine {
             ToConsole::Refused { peer, reason } => {
                 self.refused.push_front(format!("{peer} : {reason}"));
                 self.refused.truncate(10);
-                self.notice("Connexion d'un poste refusée", Some(format!("{peer} : {reason}")), true);
+                let what = if reason.contains("appairage") || reason.contains("console") { "Connexion refusée" } else { "Connexion d'un poste refusée" };
+                self.notice(what, Some(format!("{peer} : {reason}")), true);
             }
+            ToConsole::Pair { conn, step } => self.pair_step(conn, step, now),
+            ToConsole::Consoles { consoles } => self.consoles = consoles,
+            ToConsole::Revoked { revocations } => self.revoked(&revocations),
+            ToConsole::Config { config } => self.config_received(&config),
+            ToConsole::Edit { from, name, rights, id, edit } => self.remote_edit(from, &name, &rights, id, edit, now),
+            ToConsole::Edited { id, error } => self.edited(id, error),
         }
     }
 
@@ -461,25 +560,29 @@ impl Engine {
     /// nouveau (SALLE-3), et relié à la séance ouverte dans sa salle
     /// (REJ-1, RESTR-2).
     fn agent_online(&mut self, a: AgentPresence, now: u64) {
-        if let Some(room) = a.room.as_ref().and_then(|r| self.rooms.iter_mut().find(|x| &x.id == r)) {
+        // Seule la console qui tient la configuration numérote les postes et
+        // range leur libellé et leur version : toutes les consoles voient
+        // ainsi les mêmes numéros (RECONF-6).
+        if self.hosts_relay() {
             let mut changed = false;
-            match room.stations.iter_mut().find(|s| s.member == a.member) {
-                Some(s) if s.label != a.info.label => {
-                    s.label = a.info.label.clone();
-                    changed = true;
-                }
-                Some(_) => {}
-                None => {
-                    let number = room.stations.iter().map(|s| s.number).max().unwrap_or(0) + 1;
-                    room.stations.push(Station { member: a.member.clone(), number, label: a.info.label.clone(), pos: None, version: None });
-                    changed = true;
+            if let Some(room) = a.room.as_ref().and_then(|r| self.rooms.iter_mut().find(|x| &x.id == r)) {
+                match room.stations.iter_mut().find(|s| s.member == a.member) {
+                    Some(s) if s.label != a.info.label => {
+                        s.label = a.info.label.clone();
+                        changed = true;
+                    }
+                    Some(_) => {}
+                    None => {
+                        let number = room.stations.iter().map(|s| s.number).max().unwrap_or(0) + 1;
+                        room.stations.push(Station { member: a.member.clone(), number, label: a.info.label.clone(), pos: None, version: None });
+                        changed = true;
+                    }
                 }
             }
-            if changed {
-                self.save_rooms();
+            if self.station_version(&a.member, &a.info.version, now) || changed {
+                self.config_changed();
             }
         }
-        self.station_version(&a.member, &a.info.version, now);
         let member = a.member.clone();
         // Un poste d'une version plus ancienne ne rejoint pas la séance : il
         // n'est là que pour sa mise à jour (MAJ-6).
@@ -535,13 +638,14 @@ impl Engine {
                     self.save_session();
                 }
             }
-            // Séance terminée pendant que le poste était injoignable : il y
-            // revient maintenant à son état d'origine.
-            Some(sid) => {
+            // Séance de cette console terminée pendant que le poste était
+            // injoignable : il y revient maintenant à son état d'origine. La
+            // séance d'une autre console ne la regarde pas (MULTI-5).
+            Some(sid) if self.archive.sessions.iter().any(|a| &a.id == sid) => {
                 let sid = sid.clone();
                 self.send(Target::Members(vec![from.to_string()]), Command::EndSession { session: sid });
             }
-            None => {}
+            _ => {}
         }
         if let Some(c) = &mut self.closure {
             if session.as_ref() != Some(&c.session) {
@@ -553,16 +657,20 @@ impl Engine {
     }
 
     // --- Salles et plans (SALLE-1 à SALLE-3) ----------------------------
+    //
+    // Ils font partie de la configuration de l'établissement : chaque geste
+    // est une modification de la configuration (RECONF-7, [`config`]).
 
+    /// Crée une salle et la choisit (SALLE-2) ; rôle technicien.
     pub fn create_room(&mut self, name: &str, cols: u8, rows: u8) -> Result<RoomId> {
-        let name = name.trim();
-        ensure!(!name.is_empty(), "Indiquez le nom de la salle.");
-        ensure!(!self.rooms.iter().any(|r| r.name.eq_ignore_ascii_case(name)), "Une salle porte déjà ce nom.");
-        ensure!((1..=12).contains(&cols) && (1..=10).contains(&rows), "Le plan compte de 1 à 12 colonnes et de 1 à 10 rangées.");
         let id = random_id();
-        self.rooms.push(Room { id: id.clone(), name: name.into(), cols, rows, stations: vec![] });
-        self.room = Some(id.clone());
-        self.save_rooms();
+        self.edit(ConfigEdit::CreateRoom { room: id.clone(), name: name.trim().into(), cols, rows })?;
+        if self.hosts_relay() {
+            self.room = Some(id.clone());
+        } else {
+            // Choisie dès que la configuration qui la porte arrive.
+            self.awaited_room = Some(id.clone());
+        }
         Ok(id)
     }
 
@@ -573,56 +681,28 @@ impl Engine {
     }
 
     /// Change la taille du plan ; les postes qui n'y tiennent plus
-    /// retournent dans « postes à placer ».
+    /// retournent dans « postes à placer ». Rôle technicien.
     pub fn resize_room(&mut self, cols: u8, rows: u8) -> Result<()> {
-        ensure!((1..=12).contains(&cols) && (1..=10).contains(&rows), "Le plan compte de 1 à 12 colonnes et de 1 à 10 rangées.");
-        let room = self.current_room_mut()?;
-        room.cols = cols;
-        room.rows = rows;
-        for s in &mut room.stations {
-            if s.pos.is_some_and(|p| p.col >= cols || p.row >= rows) {
-                s.pos = None;
-            }
-        }
-        self.save_rooms();
-        Ok(())
+        let room = self.current_room()?;
+        self.edit(ConfigEdit::ResizeRoom { room, cols, rows })
     }
 
     /// Place un poste sur le plan (SALLE-3). Si la place est prise, les
     /// deux postes échangent leurs places.
     pub fn place(&mut self, member: &str, pos: Pos) -> Result<()> {
-        let room = self.current_room_mut()?;
-        ensure!(pos.col < room.cols && pos.row < room.rows, "Place hors du plan.");
-        let old = room.stations.iter().find(|s| s.member == member).ok_or_else(|| anyhow!("Poste inconnu dans cette salle."))?.pos;
-        for s in &mut room.stations {
-            if s.member == member {
-                s.pos = Some(pos);
-            } else if s.pos == Some(pos) {
-                s.pos = old;
-            }
-        }
-        self.save_rooms();
-        Ok(())
+        let room = self.current_room()?;
+        self.edit(ConfigEdit::Place { room, member: member.into(), col: pos.col, row: pos.row })
     }
 
     pub fn unplace(&mut self, member: &str) -> Result<()> {
-        let room = self.current_room_mut()?;
-        let s = room.stations.iter_mut().find(|s| s.member == member).ok_or_else(|| anyhow!("Poste inconnu dans cette salle."))?;
-        s.pos = None;
-        self.save_rooms();
-        Ok(())
+        let room = self.current_room()?;
+        self.edit(ConfigEdit::Unplace { room, member: member.into() })
     }
 
-    fn current_room_mut(&mut self) -> Result<&mut Room> {
+    fn current_room(&self) -> Result<RoomId> {
         let id = self.room.clone().ok_or_else(|| anyhow!("Choisissez d'abord une salle."))?;
-        self.rooms.iter_mut().find(|r| r.id == id).ok_or_else(|| anyhow!("Salle inconnue."))
-    }
-
-    fn save_rooms(&mut self) {
-        if let Err(e) = self.store.save_rooms(&self.rooms) {
-            log::error!("enregistrement des salles impossible : {e:#}");
-            self.notice("Le plan n'a pas pu être enregistré", Some(format!("{e:#}")), true);
-        }
+        ensure!(self.rooms.iter().any(|r| r.id == id), "Salle inconnue.");
+        Ok(id)
     }
 
     // --- Séance (SEANCE-1 à SEANCE-6) -----------------------------------
@@ -634,6 +714,7 @@ impl Engine {
             bail!("Une séance est déjà ouverte en {}.", self.room_name(&s.room));
         }
         let room = self.room.clone().ok_or_else(|| anyhow!("Choisissez d'abord une salle."))?;
+        ensure!(self.elsewhere_in(&room).is_none(), "Une séance est déjà ouverte dans cette salle par une autre console.");
         ensure!(end_ms > now + 60_000, "L'heure de fin doit être dans le futur.");
         ensure!(
             end_ms <= now + MAX_DURATION_MS,
@@ -747,6 +828,17 @@ impl Engine {
         self.save_session();
         self.send(Target::Room(room), Command::Screens { on });
         Ok(())
+    }
+
+    /// Séance d'une autre console où se trouve un poste de cette salle
+    /// (MULTI-5).
+    fn elsewhere_in(&self, room: &str) -> Option<&SessionId> {
+        self.online.values().filter(|o| o.presence.room.as_deref() == Some(room)).find_map(|o| o.session.as_ref().filter(|s| self.elsewhere(s)))
+    }
+
+    /// Séance que cette console n'a pas ouverte.
+    fn elsewhere(&self, session: &SessionId) -> bool {
+        self.session.as_ref().is_none_or(|s| &s.id != session) && !self.archive.sessions.iter().any(|a| &a.id == session)
     }
 
     fn send_session(&mut self, to: Target, now: u64) {
@@ -999,7 +1091,8 @@ impl Engine {
     /// « Identifier » (SALLE-4) : chaque poste affiche le numéro de sa
     /// tuile. Sans sélection, toute la salle.
     pub fn identify(&mut self, members: &[MemberId], now: u64) -> Result<()> {
-        let room = self.current_room_mut()?;
+        let id = self.current_room()?;
+        let room = self.rooms.iter().find(|r| r.id == id).expect("salle choisie");
         let targets: Vec<(MemberId, u16)> = room
             .stations
             .iter()
@@ -1044,6 +1137,7 @@ impl Engine {
             }
         }
         changed |= self.poll_tick(now);
+        changed |= self.pairing_tick(now);
         self.rendus_tick(now);
         self.offer_updates(now);
         let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
@@ -1123,15 +1217,12 @@ impl Engine {
         Ok(p)
     }
 
+    /// Seule une console qui détient la clé d'établissement signe un
+    /// paquet (PAIR-10).
     pub fn package(&self, room_id: &str) -> Result<surveo_identity::Package> {
-        let etab = self.etab.as_ref().ok_or_else(|| anyhow!("Console non configurée."))?;
+        let etab = self.etab.as_ref().ok_or_else(|| anyhow!("Seule une console qui détient la clé d'établissement prépare les paquets d'installation."))?;
         let room = self.rooms.iter().find(|r| r.id == room_id).ok_or_else(|| anyhow!("Salle inconnue."))?;
-        let relays = if self.relay.running {
-            self.relay.addresses.iter().map(|a| format!("{a}:{}", self.relay.port)).collect()
-        } else {
-            vec![]
-        };
-        Ok(etab.package(&room.id, &room.name, PosteKind::Salle, relays))
+        Ok(etab.package(&room.id, &room.name, PosteKind::Salle, self.relay_addresses()))
     }
 
     pub fn room_name_of(&self, room_id: &str) -> Option<String> {
@@ -1141,12 +1232,14 @@ impl Engine {
     // --- Vue -------------------------------------------------------------
 
     pub fn view(&self) -> ConsoleView {
-        let setup = match (&self.etab, &self.profile) {
-            (Some(e), Some(p)) => Some(SetupView {
-                etab_name: e.public.name.clone(),
+        let setup = match (&self.trust, &self.profile) {
+            (Some(t), Some(p)) => Some(SetupView {
+                etab_name: t.public.name.clone(),
                 teacher: p.teacher.clone(),
                 rights: p.console.credential.cert.rights.clone(),
                 version: CONSOLE_VERSION.into(),
+                holds_key: self.holds_key(),
+                hosts_relay: self.hosts_relay(),
             }),
             _ => None,
         };
@@ -1165,6 +1258,7 @@ impl Engine {
                     let state = match o {
                         None => StationState::Off,
                         Some(o) if o.session.is_some() && o.session == session_id => StationState::InSession,
+                        Some(o) if o.session.as_ref().is_some_and(|x| self.elsewhere(x)) => StationState::Elsewhere,
                         Some(_) => StationState::On,
                     };
                     let r = self.session.as_ref().filter(|x| x.room == r.id).map(|x| &x.restrictions);
@@ -1262,6 +1356,8 @@ impl Engine {
                 })
                 .collect(),
             lists: self.lists.clone(),
+            common_lists: self.common.clone(),
+            config: self.config_view(),
             library: self.library.clone(),
             rendus_dir: self.store.rendus.display().to_string(),
             limits: Limits {
@@ -1271,6 +1367,7 @@ impl Engine {
                 extend_step_ms: EXTEND_STEP_MS,
             },
             updates: self.rights().contains(&Right::Technician).then(|| self.updates_view()),
+            consoles: self.rights().contains(&Right::Establishment).then(|| self.consoles_view()),
             audit: self.rights().contains(&Right::Establishment).then(|| {
                 self.audit
                     .iter()
@@ -1285,6 +1382,7 @@ impl Engine {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+    use surveo_identity::pairing::{new_key, Exchange, PairGrant, PairRequest};
 
     /// Ce que le moteur envoie : commandes, et trames binaires à part.
     #[derive(Clone, Default)]
@@ -1300,15 +1398,72 @@ mod tests {
     }
 
     impl Recorder {
+        /// Commandes aux postes envoyées depuis la dernière fois.
         pub(super) fn take(&self) -> Vec<(Target, Command)> {
-            self.0.lock().unwrap().drain(..).map(|FromConsole::Send { to, cmd, .. }| (to, cmd)).collect()
+            self.ids_to().into_iter().map(|(_, to, cmd)| (to, cmd)).collect()
         }
         pub(super) fn ids(&self) -> Vec<(u64, Command)> {
-            self.0.lock().unwrap().drain(..).map(|FromConsole::Send { id, cmd, .. }| (id, cmd)).collect()
+            self.ids_to().into_iter().map(|(id, _, cmd)| (id, cmd)).collect()
+        }
+        pub(super) fn ids_to(&self) -> Vec<(u64, Target, Command)> {
+            self.raw()
+                .into_iter()
+                .filter_map(|m| match m {
+                    FromConsole::Send { id, to, cmd } => Some((id, to, cmd)),
+                    _ => None,
+                })
+                .collect()
+        }
+        /// Tout ce qui est parti au relais depuis la dernière fois.
+        pub(super) fn raw(&self) -> Vec<FromConsole> {
+            self.0.lock().unwrap().drain(..).collect()
         }
     }
 
     pub(super) const T0: u64 = 1_800_000_000_000;
+
+    /// La nouvelle console : mène l'échange avec ce code contre le moteur
+    /// qui appaire, comme le relais le ferait.
+    pub(super) fn pair(issuer: &mut Engine, rec: &Recorder, code: &str, conn: u64) -> Result<(PairGrant, String), String> {
+        let (exchange, spake) = Exchange::start(code).unwrap();
+        issuer.handle(ToConsole::Pair { conn, step: PairStep::Start { spake } }, T0);
+        let reply = match rec.raw().pop() {
+            Some(FromConsole::Pair { step: PairStep::Reply { spake }, .. }) => spake,
+            other => return Err(format!("{other:?}")),
+        };
+        let sealer = exchange.finish(&reply).unwrap();
+        let (secret, pubkey) = new_key();
+        let sealed = sealer.seal_request(&PairRequest { pubkey, name: " Mme Martin ".into(), version: "0.6.0".into() });
+        issuer.handle(ToConsole::Pair { conn, step: PairStep::Request { sealed } }, T0 + 1000);
+        let sent = rec.raw();
+        if let Some(i) = sent.iter().position(|m| matches!(m, FromConsole::PairWindow { open: false })) {
+            assert!(sent[..i].iter().any(|m| matches!(m, FromConsole::Pair { .. })), "la réponse part avant la fermeture : {sent:?}");
+        }
+        match sent.into_iter().find(|m| matches!(m, FromConsole::Pair { .. })) {
+            Some(FromConsole::Pair { step: PairStep::Grant { sealed }, .. }) => Ok((sealer.open_grant(&sealed).unwrap(), secret)),
+            Some(FromConsole::Pair { step: PairStep::Failed { reason }, .. }) => Err(reason),
+            other => Err(format!("{other:?}")),
+        }
+    }
+
+    /// Console appairée par `host` avec ces rôles, jointe au relais.
+    pub(super) fn joined(host: &mut Engine, rec: &Recorder, rights: &[Right]) -> (Engine, Recorder) {
+        let code = host.start_pairing(rights, T0).unwrap();
+        let (grant, secret) = pair(host, rec, &code, 1).unwrap();
+        let (mut e, _, _) = blank_engine();
+        e.join_establishment(grant, secret, "Mme Martin", "10.0.0.1:47824", T0).unwrap();
+        let jrec = Recorder::default();
+        e.attach(Box::new(jrec.clone()));
+        rec.raw();
+        (e, jrec)
+    }
+
+
+    /// Console d'un premier lancement, sans établissement.
+    pub(super) fn blank_engine() -> (Engine, Recorder, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("surveo-console-test-{}", random_id()));
+        (Engine::new(Store::new(dir.clone()), T0).unwrap(), Recorder::default(), dir)
+    }
 
     pub(super) fn engine() -> (Engine, Recorder, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("surveo-console-test-{}", random_id()));
@@ -1535,9 +1690,10 @@ mod tests {
         assert!(e.undo(n.undo.unwrap(), T0).is_err(), "une seule annulation");
 
         // Chaque restriction est consignée (MAIT-4), après la création de
-        // l'établissement et l'ouverture de la séance.
+        // l'établissement et de la salle (RECONF-5), et l'ouverture de la
+        // séance.
         let journal = std::fs::read_to_string(dir.join("journal.jsonl")).unwrap();
-        assert_eq!(journal.lines().count(), 5);
+        assert_eq!(journal.lines().count(), 6);
         assert!(journal.contains(r#""target":"poste 02","action":"Écran repris""#), "{journal}");
     }
 
@@ -1612,9 +1768,10 @@ mod tests {
     fn the_founding_console_holds_the_three_roles() {
         let (e, _, dir) = engine();
         assert_eq!(e.rights(), &Right::ALL);
-        let (_, trust, _, rights) = e.relay_identity().unwrap();
+        let r = e.relay_setup().unwrap();
         let p = e.store.profile().unwrap();
-        assert_eq!(Identity::from_file(&p.console).unwrap().credential.verify(&trust).unwrap().rights, rights);
+        let v = Identity::from_file(&p.console).unwrap().credential.verify(&r.trust).unwrap();
+        assert_eq!((v.rights, v.name.as_str(), r.name.as_str()), (r.rights, "M. Durand", "M. Durand"));
 
         // Une console d'avant les rôles les reçoit à son redémarrage, sous
         // la même identité.
@@ -1624,7 +1781,7 @@ mod tests {
         e.store.save_profile(&old).unwrap();
         let again = Engine::new(Store::new(dir), T0).unwrap();
         assert_eq!(again.rights(), &Right::ALL);
-        assert_eq!(again.relay_identity().unwrap().2, "console-ancienne");
+        assert_eq!(again.relay_setup().unwrap().console, "console-ancienne");
         let v = again.view();
         assert_eq!(v.setup.unwrap().rights, Right::ALL.to_vec());
         assert!(v.updates.is_some() && v.audit.is_some(), "technicien et établissement");
@@ -1659,5 +1816,29 @@ mod tests {
         let l = again.view().lists;
         assert_eq!(l.sites, vec![SiteList { name: "tp RÉSEAU".into(), sites: vec!["cisco.com".into()] }]);
         assert_eq!(l.apps[0].apps, vec!["Minecraft", "Steam"]);
+    }
+
+    /// Deux consoles partagent le relais : celle-ci ne touche pas à la
+    /// séance de l'autre (MULTI-5).
+    #[test]
+    fn another_consoles_session_is_left_alone() {
+        let (mut e, rec, _) = engine();
+        let p = presence(&e, "a");
+        e.handle(ToConsole::Online { agent: p }, T0);
+        status(&mut e, "a", Some("seance-de-l-autre"));
+        assert!(rec.take().is_empty(), "pas de fin de séance envoyée");
+        assert_eq!(e.view().room.unwrap().stations[0].state, StationState::Elsewhere);
+        let err = e.open_session(T0 + DEFAULT_DURATION_MS, T0).unwrap_err().to_string();
+        assert!(err.contains("par une autre console"), "{err}");
+
+        // Rendu et téléchargement d'une séance inconnue : rien en retour.
+        let file = FileOffer { id: "r1".into(), name: "tp.odt".into(), size: 10, sha256: "x".into() };
+        e.handle(ToConsole::FromAgent { from: "a".into(), msg: AgentMsg::Submit { rendu: RenduOffer { session: "seance-de-l-autre".into(), tp: "t".into(), file } } }, T0);
+        e.handle(ToConsole::FromAgent { from: "a".into(), msg: AgentMsg::Fetch { file: "f1".into(), offset: 0, len: 10 } }, T0);
+        assert!(rec.take().is_empty());
+
+        // Les réponses faites à l'autre console ne comptent pas ici.
+        let (other, _, _) = engine();
+        assert_ne!(other.next_id, e.next_id);
     }
 }
