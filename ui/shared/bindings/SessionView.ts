@@ -33,4 +33,8 @@ help: Array<HelpView>,
 /**
  * Conversations, la plus récemment active d'abord.
  */
-chats: Array<ChatView>, messages: Array<MessageView>, cast: CastView | null, };
+chats: Array<ChatView>, messages: Array<MessageView>, cast: CastView | null, 
+/**
+ * Poste dont l'écran est vu en grand (FOCUS-1).
+ */
+focus: string | null, };

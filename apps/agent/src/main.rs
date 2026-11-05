@@ -44,6 +44,9 @@ const CAST: &str = "cast";
 const CONSENT: &str = "consent";
 /// Fenêtres de l'écran en pause, une par écran : `pause-0`, `pause-1`…
 const PAUSE: &str = "pause-";
+/// L'agent est toujours sombre, barre de titre comprise, quel que soit
+/// le thème du système (IMPL.md, 9.1).
+const DARK: Option<tauri::Theme> = Some(tauri::Theme::Dark);
 /// Taille de l'indicateur, déplié et réduit (AGENT-2) ; il gagne une
 /// ligne quand des restrictions s'appliquent (MAIT-1).
 const INDICATOR_SIZE: (f64, f64) = (680.0, 46.0);
@@ -285,6 +288,7 @@ impl Ui for TauriUi {
             }
             let url = WebviewUrl::App(format!("index.html#identify/{number}").into());
             let built = WebviewWindowBuilder::new(app, IDENTIFY, url)
+                .theme(DARK)
                 .title("Surveo · identification")
                 .inner_size(420.0, 300.0)
                 .center()
@@ -375,6 +379,7 @@ impl Ui for TauriUi {
 /// (MSG-2), demande d'accord (DIFF-4).
 fn foreground_window(app: &tauri::AppHandle, label: &str, title: &str, size: (f64, f64)) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("index.html#{label}").into()))
+        .theme(DARK)
         .title(title)
         .inner_size(size.0, size.1)
         .min_inner_size(size.0, 200.0)
@@ -390,6 +395,7 @@ fn foreground_window(app: &tauri::AppHandle, label: &str, title: &str, size: (f6
 /// ou ferme ; elle ne prend pas le premier plan (DIFF-2, DIFF-6).
 fn cast_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, CAST, WebviewUrl::App("index.html#cast".into()))
+        .theme(DARK)
         .title("Surveo · diffusion")
         .inner_size(CAST_SIZE.0, CAST_SIZE.1)
         .min_inner_size(320.0, 220.0)
@@ -402,6 +408,7 @@ fn cast_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
 /// l'écran, que l'élève déplace, réduit ou ferme ; l'indicateur la rouvre.
 fn panel_window(app: &tauri::AppHandle, focus: bool) -> tauri::Result<WebviewWindow> {
     let w = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("index.html#panel".into()))
+        .theme(DARK)
         .title("Surveo · panneau élève")
         .inner_size(PANEL_SIZE.0, PANEL_SIZE.1)
         .min_inner_size(340.0, 360.0)
@@ -419,6 +426,7 @@ fn panel_window(app: &tauri::AppHandle, focus: bool) -> tauri::Result<WebviewWin
 /// Sondage au premier plan, au centre de l'écran (SONDAGE-2).
 fn poll_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, POLL, WebviewUrl::App("index.html#poll".into()))
+        .theme(DARK)
         .title("Surveo · sondage")
         .inner_size(POLL_SIZE.0, POLL_SIZE.1)
         .min_inner_size(POLL_SIZE.0, 240.0)
@@ -447,6 +455,7 @@ fn pause_windows(app: &tauri::AppHandle) -> tauri::Result<()> {
     };
     for (i, place) in places.into_iter().enumerate() {
         let mut b = WebviewWindowBuilder::new(app, format!("{PAUSE}{i}"), WebviewUrl::App("index.html#pause".into()))
+            .theme(DARK)
             .title("Surveo · écran en pause")
             .decorations(false)
             .always_on_top(true)
@@ -465,6 +474,7 @@ fn pause_windows(app: &tauri::AppHandle) -> tauri::Result<()> {
 /// Notification discrète, sous l'indicateur de séance (AGENT-4).
 fn notice_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
     let w = WebviewWindowBuilder::new(app, NOTICE, WebviewUrl::App("index.html#notice".into()))
+        .theme(DARK)
         .title("Surveo · notification")
         .inner_size(NOTICE_SIZE.0, NOTICE_SIZE.1)
         .min_inner_size(NOTICE_SIZE.0, NOTICE_SIZE.1)
@@ -487,6 +497,7 @@ fn notice_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
 fn indicator_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
     let (wd, h) = indicator_size(app);
     let w = WebviewWindowBuilder::new(app, INDICATOR, WebviewUrl::App("index.html#indicator".into()))
+        .theme(DARK)
         .title("Surveo · séance en cours")
         .inner_size(wd, h)
         .min_inner_size(INDICATOR_COMPACT.0, INDICATOR_COMPACT.1)
@@ -788,6 +799,7 @@ fn main() {
                     log::error!("{text}");
                     *app.state::<AppState>().error.lock().unwrap() = Some(text);
                     WebviewWindowBuilder::new(app, "error", WebviewUrl::App("index.html#error".into()))
+                        .theme(DARK)
                         .title("Surveo")
                         .inner_size(520.0, 220.0)
                         .center()

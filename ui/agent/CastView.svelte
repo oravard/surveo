@@ -20,7 +20,7 @@
 </main>
 
 <style>
-  :global(body) { overflow: hidden; background: #0d1117; }
+  :global(body[data-window='cast']) { overflow: hidden; background: #0d1117; }
   main { height: 100vh; display: flex; flex-direction: column; }
   header { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--bar); color: var(--bar-ink); font-size: 14px; font-weight: 700; }
   .screen { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }

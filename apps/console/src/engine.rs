@@ -24,6 +24,7 @@ mod consoles;
 mod peda;
 mod update;
 
+pub use comm::StationFrame;
 pub use update::{load_packages, AgentUpdate, CONSOLE_VERSION};
 
 use crate::library::Library;
@@ -191,6 +192,9 @@ pub struct Engine {
     /// Dernier rang envoyé à chaque poste dans la file d'aide, sur sa
     /// connexion actuelle (AIDE-2).
     help_sent: HashMap<MemberId, (String, Option<u32>)>,
+    /// Vue en grand de l'écran d'un poste (FOCUS-1) : état de l'affichage,
+    /// pas de la séance, et donc pas dans `seance.json`.
+    focus: Option<comm::FocusRun>,
     link: Option<Box<dyn Link>>,
     next_id: u64,
     /// Agents livrés avec la console, et ceux écartés (MAJ-1).
@@ -321,6 +325,7 @@ impl Engine {
             unread: HashMap::new(),
             said: HashMap::new(),
             help_sent: HashMap::new(),
+            focus: None,
             link: None,
             // Au hasard, sous 2^52 pour rester exact en JavaScript.
             next_id: u64::from_str_radix(&random_id()[..13], 16).unwrap_or(0) + 1,
@@ -525,6 +530,7 @@ impl Engine {
                 }
             }
             ToConsole::FromAgent { from, msg: AgentMsg::Status { session, screen, web, tp, files, help, share } } => {
+                self.focus_status(&from, session.as_ref());
                 self.agent_status(&from, session, screen, web, now);
                 self.agent_progress(&from, tp, files);
                 self.agent_comm(&from, help, share, now);
@@ -1138,6 +1144,7 @@ impl Engine {
         }
         changed |= self.poll_tick(now);
         changed |= self.pairing_tick(now);
+        self.focus_tick(now);
         self.rendus_tick(now);
         self.offer_updates(now);
         let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
@@ -1313,6 +1320,7 @@ impl Engine {
             chats: self.chats_view(),
             messages: self.messages_view(),
             cast: self.cast_view(),
+            focus: self.focused().cloned(),
         });
         let closure = self.closure.as_ref().map(|c| {
             let names = |st: Restore| -> Vec<String> {

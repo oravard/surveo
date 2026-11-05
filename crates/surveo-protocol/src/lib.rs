@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 /// version plus ancienne, à partir de [`MIN_UPDATABLE_PROTOCOL`], est
 /// accepté pour sa seule mise à jour ; tout autre écart est refusé avec un
 /// motif explicite.
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 
 /// Plus ancienne version du protocole qu'une console sait mettre à jour :
 /// la première dont l'agent sait recevoir une mise à jour.
@@ -46,7 +46,7 @@ pub const MAX_RENDU_BYTES: u64 = 50_000_000;
 pub const MAX_FILE_BYTES: u64 = 200_000_000;
 
 /// Longueur maximale d'une ligne de conversation, en caractères
-/// (SPEC.md, CHAT-5 ; décision de l'utilisateur, 4.8).
+/// (SPEC.md, CHAT-5 ; décision de l'utilisateur, 4.9).
 pub const MAX_CHAT_CHARS: usize = 500;
 /// L'élève écrit au plus [`CHAT_BURST`] messages par [`CHAT_WINDOW_MS`]
 /// (CHAT-5).
@@ -54,6 +54,11 @@ pub const CHAT_BURST: usize = 5;
 pub const CHAT_WINDOW_MS: u64 = 30_000;
 /// Longueur maximale d'un message de l'enseignant (MSG-1).
 pub const MAX_MESSAGE_CHARS: usize = 1000;
+
+/// La console renouvelle la vue en grand ([`Command::Focus`]) à ce
+/// rythme ; le poste l'abandonne sans nouvelle pendant [`FOCUS_LEASE_MS`].
+pub const FOCUS_RENEW_MS: u64 = 3_000;
+pub const FOCUS_LEASE_MS: u64 = 10_000;
 
 /// Port UDP de la recherche du relais sur le réseau local (SPEC.md,
 /// DECOUV-1, niveau 3).
@@ -505,6 +510,14 @@ pub enum Command {
     /// Diffusion d'écran que le poste reçoit ou dont il est la source, ou
     /// aucune (DIFF-1 à DIFF-5).
     Cast { session: SessionId, cast: Option<CastInfo> },
+    /// Vue en grand de l'écran du poste sur la console, ou aucune
+    /// (FOCUS-1). Le poste capture son écran comme pour une diffusion et
+    /// envoie des trames [`BinKind::Cast`] qui portent cet identifiant ;
+    /// rien ne s'affiche chez l'élève (FOCUS-5). C'est un bail : la
+    /// console la renvoie toutes les [`FOCUS_RENEW_MS`], et le poste
+    /// revient aux miniatures sans nouvelle pendant [`FOCUS_LEASE_MS`]
+    /// (IMPL.md, 4.2).
+    Focus { session: SessionId, focus: Option<String> },
     /// Mise à jour à installer hors séance (MAJ-1 à MAJ-4) : le poste
     /// vérifie la signature, tire le fichier, et l'installe quand il n'est
     /// dans aucune séance. Seule commande remise à un poste d'une version

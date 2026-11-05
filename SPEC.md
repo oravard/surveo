@@ -70,7 +70,7 @@ Le type d'un poste (de salle ou personnel) est choisi à l'installation.
   | Plan | Vue par défaut : présence, position, état |
   | Liste | Trier et filtrer (qui n'a pas rendu, qui est en retard…) |
   | Mosaïque | Voir les écrans de tous les postes |
-  | Focus | Un poste en grand |
+  | Focus | Un poste en grand, avant de le montrer à la classe (FOCUS-1) |
 
 - **AFF-4** — L'image de l'écran est une couche d'information qu'on
   active ou non sur les vues plan et liste. Elle n'est pas affichée par
@@ -710,6 +710,7 @@ ne transite directement d'un poste élève à un autre.
 | **Conversation** | Échange suivi entre l'enseignant et un poste (ou l'ensemble des postes de la séance). |
 | **Demande d'aide** | Signal qu'un élève envoie à l'enseignant depuis son poste, équivalent d'une main levée. |
 | **Diffusion d'écran** | Partage en direct d'un écran (celui de l'enseignant, ou celui d'un élève) vers d'autres postes de la séance. |
+| **Vue en grand** | Écran d'un poste affiché en grand sur la console seule, tel qu'il serait diffusé (mode focus, AFF-3). |
 
 ### 4.2 Messages
 
@@ -781,14 +782,52 @@ ne transite directement d'un poste élève à un autre.
 - **DIFF-6** — Pendant une diffusion, l'élève garde la main sur son
   poste : la diffusion n'impose rien d'autre qu'une fenêtre.
 
-### 4.6 Poste personnel
+### 4.6 Voir un écran en grand
 
-- **COMM-1** — Messages (4.2), conversation (4.3), demande d'aide (4.4)
-  et réception d'une diffusion (4.5) fonctionnent sur un poste personnel.
+L'enseignant regarde l'écran d'un poste en grand sur sa console, tel que
+les élèves le recevraient, avant de décider de le montrer à la classe.
+C'est le mode focus de la console (AFF-3).
+
+- **FOCUS-1** — La vue en grand montre l'écran d'un poste avec la
+  netteté et la cadence d'une diffusion (4.9). Elle prend la place du
+  plan, le panneau restant visible, et nomme le poste (numéro, noms de
+  la séance).
+- **FOCUS-2** — L'image s'ajuste à la place disponible. « Taille
+  réelle » l'affiche pixel pour pixel, telle qu'elle part vers les
+  élèves, avec défilement si elle dépasse ; « Ajuster » y revient.
+- **FOCUS-3** — La vue d'un poste s'ouvre par un double-clic sur sa
+  tuile, par « Voir en grand » dans le menu de la tuile, ou dans la
+  barre d'actions quand un seul poste est sélectionné. « Retour au
+  plan », ou la touche Échap, la ferme.
+- **FOCUS-4** — L'écran d'un élève ne se diffuse que depuis la vue en
+  grand, par « Montrer à la classe » (DIFF-3) : l'enseignant ne montre
+  jamais un écran sans l'avoir vu.
+- **FOCUS-5** — Regarder un écran en grand n'est pas le diffuser :
+  l'élève n'en est pas averti, comme pour la miniature de sa tuile. Il
+  l'est dès que la diffusion commence (DIFF-3) ; sur un poste
+  personnel, l'accord de DIFF-4 est demandé à ce moment-là.
+- **FOCUS-6** — Pendant la diffusion, la vue reste ouverte et le dit,
+  avec le nombre de postes qui la reçoivent et « Arrêter la diffusion ».
+  Fermer la vue n'arrête pas la diffusion (DIFF-5).
+- **FOCUS-7** — Fermée hors diffusion, la vue rend au poste ses
+  miniatures. Elle se ferme d'elle-même quand le poste quitte la séance, et à la clôture.
+  Un poste momentanément déconnecté y apparaît comme tel jusqu'à son
+  retour. Si l'écran ne peut pas être vu, la vue le dit :
+
+  > Écran non visible : {raison}
+
+- **FOCUS-8** — En mode projection, la vue n'affiche l'image qu'une fois
+  la diffusion lancée (PROJ-2).
+
+### 4.7 Poste personnel
+
+- **COMM-1** — Messages (4.2), conversation (4.3), demande d'aide (4.4),
+  réception d'une diffusion (4.5) et vue en grand (4.6) fonctionnent sur
+  un poste personnel.
 - **COMM-2** — La diffusion de l'écran d'un poste personnel est soumise
   à DIFF-4.
 
-### 4.7 Critères d'acceptation
+### 4.8 Critères d'acceptation
 
 1. Un message envoyé à toute la séance apparaît sur chaque poste présent
    avec le nom de l'enseignant.
@@ -808,8 +847,15 @@ ne transite directement d'un poste élève à un autre.
    part sans son accord explicite.
 8. À la fin de la séance, toute diffusion en cours s'arrête et les
    conversations ne sont plus accessibles.
+9. L'enseignant ouvre l'écran d'un poste en grand : il le voit avec la
+   netteté d'une diffusion, en « Taille réelle » pixel pour pixel, et
+   rien ne change sur le poste de l'élève.
+10. Aucun écran d'élève n'est diffusé sans que l'enseignant ait choisi
+    « Montrer à la classe » dans la vue en grand de ce poste.
+11. Fermée sans diffusion, la vue en grand rend sa miniature à la tuile ;
+    fermée pendant la diffusion, celle-ci continue jusqu'à son arrêt.
 
-### 4.8 Décisions
+### 4.9 Décisions
 
 25 octobre 2026 : chapitre proposé à partir de la version précédente,
 à valider.
@@ -840,7 +886,22 @@ l'utilisateur :
   l'indicateur de séance propose de la rouvrir tant que la diffusion
   dure.
 
-### 4.9 Questions ouvertes
+5 novembre 2026, ajout demandé par l'utilisateur avant la suite de la
+phase 4 : jusque-là, l'écran d'un élève ne se voyait qu'en miniature sur
+sa tuile, et « Montrer l'écran d'un poste » le diffusait aussitôt, sans
+aperçu. Décisions de l'utilisateur (4.6) :
+
+- L'enseignant voit l'écran en grand avant de le diffuser, à la netteté
+  de la diffusion ; l'image s'ajuste à la place, avec « Taille réelle »
+  pour la voir pixel pour pixel.
+- On diffuse l'écran d'un élève toujours depuis la vue en grand, jamais
+  directement.
+- L'élève n'est pas averti qu'on regarde son écran en grand, comme pour
+  les miniatures ; il l'est dès la diffusion (DIFF-3).
+- La vue s'ouvre par un double-clic sur la tuile, par le menu de la
+  tuile et par la barre d'actions.
+
+### 4.10 Questions ouvertes
 
 - Pièces jointes dans la conversation (image, fichier), ou texte seul ?
 - L'enseignant peut-il figer l'écran des élèves pendant qu'il diffuse le
@@ -852,6 +913,11 @@ l'utilisateur :
   élèves voient l'écran de l'enseignant.
 - Réactions rapides de l'élève sans ouvrir la conversation (« compris »,
   « bloqué ») — utile, ou superflu ?
+- Ne montrer qu'une partie de l'écran d'un élève, en traçant une zone
+  sur la vue en grand comme pour l'écran de l'enseignant (DIFF-1) ?
+- Passer d'un poste au suivant sans quitter la vue en grand ?
+- Voir son propre écran avant de le diffuser : aujourd'hui l'aperçu du
+  panneau n'apparaît qu'une fois la diffusion lancée.
 
 ---
 
@@ -1961,8 +2027,9 @@ salle définies au chapitre 1 (AFF-1 à AFF-4). La charte visuelle
 - **ACCES-1** — La console et l'interface élève visent la conformité au
   RGAA (référentiel général d'amélioration de l'accessibilité).
 - **ACCES-2** — Tout se fait au clavier seul.
-- **ACCES-3** — Thèmes clair et sombre, contrastes suffisants, taille du
-  texte réglable.
+- **ACCES-3** — Thèmes clair et sombre pour la console, qui suit le
+  réglage du système ; l'interface élève est toujours sombre, quel que
+  soit ce réglage. Contrastes suffisants, taille du texte réglable.
 - **ACCES-4** — Une information n'est jamais portée par la couleur
   seule : l'état d'un poste s'accompagne toujours d'une icône ou d'un
   texte.
@@ -2012,6 +2079,10 @@ courante en deux gestes au plus est confirmé comme un point fort.
   de grande portée.
 - Mode projection, et alertes sensibles jamais affichées en grand.
 - Côté élève, un panneau unique et le moins d'interruptions possible.
+
+5 novembre 2026, décision de l'utilisateur après un essai sous Windows en
+thème clair, où le panneau élève était mal lisible : l'interface élève
+est toujours sombre, quel que soit le thème du système (ACCES-3).
 
 ### 9.11 Questions ouvertes
 

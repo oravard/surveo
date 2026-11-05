@@ -2,10 +2,11 @@
   // « Sélectionner, puis agir » (SPEC.md, SEL-1 à SEL-3) : sans
   // sélection, l'action porte sur toute la salle, et la barre le dit. Les
   // actions courantes sont visibles (pause, message, fichier, TP,
-  // sondage), les autres sous « Plus », dont la diffusion d'écran (DIFF-1,
-  // DIFF-3).
+  // sondage), les autres sous « Plus », dont la diffusion de l'écran de
+  // l'enseignant (DIFF-1). Un seul poste sélectionné : « Voir en grand »
+  // (FOCUS-3), d'où son écran se montre à la classe (FOCUS-4).
   import Icon from '$shared/Icon.svelte';
-  import { ui, selection, call, targets, type PopKind } from './store.svelte';
+  import { ui, selection, call, targets, openFocus, type PopKind } from './store.svelte';
   import PausePop from './PausePop.svelte';
   import WebPop from './WebPop.svelte';
   import AppsPop from './AppsPop.svelte';
@@ -48,12 +49,6 @@
     else call('start_cast', { members: t.members, source: null });
   }
 
-  /** Montrer l'écran du poste sélectionné à toute la séance (DIFF-3). */
-  function castStation() {
-    if (!one) return;
-    ui.pop = null;
-    call('start_cast', { members: [], source: one.member });
-  }
 
   function identify() {
     ui.pop = null;
@@ -83,6 +78,9 @@
       <button class="bbtn" data-pop-toggle onclick={() => toggle('file')} aria-expanded={pop === 'file'} title="Distribuer des fichiers"><Icon name="file" />Fichier</button>
       <button class="bbtn" data-pop-toggle onclick={() => toggle('tp')} aria-expanded={pop === 'tp'} title="Lancer un TP"><Icon name="list" />TP</button>
       <button class="bbtn" data-pop-toggle onclick={() => toggle('poll')} aria-expanded={pop === 'poll'} title="Lancer un sondage"><Icon name="poll" />Sondage</button>
+      {#if one}
+        <button class="bbtn" onclick={() => openFocus(one.member)} title={`Voir l'écran du poste ${one.number} en grand, avant de le montrer à la classe`}><Icon name="expand" />Voir en grand</button>
+      {/if}
     {/if}
     <button class="bbtn" data-pop-toggle onclick={() => toggle('more')} aria-expanded={pop === 'more'}><Icon name="more" />Plus</button>
   </div>
@@ -114,9 +112,6 @@
         </button>
         <button class="opt" role="menuitem" onclick={castMine}>
           <Icon name="cast" /><span>{cast && cast.source === null ? 'Arrêter la diffusion' : 'Diffuser mon écran'}<small>{cast && cast.source === null ? 'La fenêtre disparaît chez les élèves' : `Vers ${scope} ; une zone se trace ensuite sur l'aperçu`}</small></span>
-        </button>
-        <button class="opt" role="menuitem" onclick={castStation} disabled={!one}>
-          <Icon name="cast" /><span>Montrer l'écran d'un poste…<small>{one ? `L'écran du poste ${one.number}, à toute la séance ; l'élève en est informé` : 'Sélectionnez un seul poste de la séance'}</small></span>
         </button>
         <button class="opt" role="menuitem" onclick={() => (ui.pop = 'exam')}>
           <Icon name="exam" /><span>{session.exam ? 'Mode examen…' : 'Passer en mode examen…'}<small>Pour toute la salle : sites autorisés seulement, heure de fin</small></span>

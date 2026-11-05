@@ -81,7 +81,7 @@
 </div>
 
 <style>
-  :global(body) { background: transparent; overflow: hidden; }
+  :global(body[data-window='indicator']) { background: transparent; overflow: hidden; }
   .bar {
     height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 6px 0 14px;
     background: var(--bar); color: var(--bar-ink); border-radius: 10px; font-size: 14px;

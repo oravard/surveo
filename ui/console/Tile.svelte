@@ -5,11 +5,12 @@
   // (CHAT-4), écran montré à la classe (DIFF-3), mise à jour attendue ou en
   // cours (MAJ-6, MAJ-8), et l'image de l'écran
   // quand l'enseignant affiche les écrans (AFF-4). Un clic sélectionne (SEL-1) ; le menu court porte
-  // les actions propres au poste (SEL-5). Un fichier glissé dessus lui est
-  // distribué (DISTRIB-1).
+  // les actions propres au poste (SEL-5). Un double-clic ouvre son écran en
+  // grand (FOCUS-3). Un fichier glissé dessus lui est distribué
+  // (DISTRIB-1).
   import Icon from '$shared/Icon.svelte';
   import type { StationView } from '$shared/bindings/StationView';
-  import { ui, selection, thumbs, call, distributeDropped, openConv } from './store.svelte';
+  import { ui, selection, thumbs, call, distributeDropped, openConv, openFocus } from './store.svelte';
   import { outside } from './outside';
 
   let {
@@ -68,6 +69,13 @@
     else selection.add(station.member);
   }
 
+  /** Le double-clic a sélectionné puis désélectionné le poste : la
+   * sélection revient à ce qu'elle était. */
+  function dblclick() {
+    if (onplacehere || !inSession || station.state !== 'in_session') return;
+    openFocus(station.member);
+  }
+
   /** Restrictions en cours, avec leur icône et leur nom (ACCES-4). */
   const flags = $derived.by(() => {
     const f: { icon: 'pause' | 'globe' | 'appx' | 'wifioff' | 'clock' | 'file' | 'poll' | 'hand' | 'msg' | 'cast' | 'up'; text: string; warn?: boolean; help?: boolean; label?: string }[] = [];
@@ -122,6 +130,7 @@
     draggable="true"
     {ondragstart}
     onclick={click}
+    ondblclick={dblclick}
     title={[
       station.label,
       station.os,
@@ -176,9 +185,10 @@
         {#if station.help !== null}
           <button role="menuitem" onclick={() => { menu = false; call('help_done', { member: station.member }); }}><Icon name="hand" size={15} />Demande d'aide traitée</button>
         {/if}
-        <button role="menuitem" onclick={() => { menu = false; call(station.sharing ? 'stop_cast' : 'start_cast', station.sharing ? undefined : { members: [], source: station.member }); }}>
-          <Icon name="cast" size={15} />{station.sharing ? 'Arrêter de montrer son écran' : 'Montrer son écran à la classe'}
-        </button>
+        <button role="menuitem" onclick={() => { menu = false; openFocus(station.member); }}><Icon name="expand" size={15} />Voir en grand</button>
+        {#if station.sharing}
+          <button role="menuitem" onclick={() => { menu = false; call('stop_cast'); }}><Icon name="cast" size={15} />Arrêter de montrer son écran</button>
+        {/if}
       {/if}
       {#if station.tp}
         <button role="menuitem" onclick={() => { menu = false; call('open_rendus', { member: station.member }); }}><Icon name="folder" size={15} />Ouvrir ses rendus</button>

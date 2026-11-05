@@ -291,7 +291,7 @@ communes :
 | `surveo-console` | `apps/console/` | Console : un cœur sans interface (`lib`, dont la liaison d'une console jointe au relais d'une autre et la configuration de l'établissement), l'application Tauri qui embarque le relais ou se joint à celui de l'établissement (`main`). |
 
 Le binaire relais autonome (relais d'établissement ou hébergé) viendra
-avec l'étape 12 ; le moteur est déjà le même.
+avec l'étape 13 ; le moteur est déjà le même.
 
 - **Interfaces** : Svelte 5 et TypeScript, construites par Vite, dans
   `ui/` : un seul projet npm, deux interfaces (`ui/console`,
@@ -322,7 +322,7 @@ l'utilisateur, où il est administrateur). Chaque incrément est vertical
 (du poste à la console) et s'achève par un build des trois composants.
 Les premiers builds peuvent être non signés en Authenticode — testables
 parce que l'utilisateur est administrateur de ses postes ; la signature
-Authenticode est formalisée à l'étape 12 (INST-7). À partir de l'étape 5,
+Authenticode est formalisée à l'étape 13 (INST-7). À partir de l'étape 5,
 les agents se mettent à jour par la console (7.5).
 
 1. **Séance minimale (et socle)** — fait ([1.2](#12-séance-minimale)) :
@@ -353,14 +353,17 @@ les agents se mettent à jour par la console (7.5).
    salles, plans et listes communes tenus par la console qui porte le
    relais, signés par la clé d'établissement et partagés par toutes les
    consoles (chap. 7).
-8. **Plusieurs consoles sur une séance** : responsable de séance, les
+8. **Voir un écran en grand** — fait ([4.2](#42-voir-un-écran-en-grand)) :
+   l'écran d'un poste en grand sur la console, à la netteté de la
+   diffusion, avant de le montrer à la classe (chap. 4).
+9. **Plusieurs consoles sur une séance** : responsable de séance, les
    autres consoles observent et agissent selon leurs rôles (chap. 6).
-9. **Mise à jour des consoles** : une console jointe reçoit la version
-   de celle qui porte le relais (chap. 7).
-10. **IA** : classifieurs locaux, IA générative via le relais (chap. 5).
-11. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
+10. **Mise à jour des consoles** : une console jointe reçoit la version
+    de celle qui porte le relais (chap. 7).
+11. **IA** : classifieurs locaux, IA générative via le relais (chap. 5).
+12. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
     (chap. 8).
-12. **Durcissement et diffusion** : signature du code et soumission aux
+13. **Durcissement et diffusion** : signature du code et soumission aux
     éditeurs d'antivirus (INST-7, 7.3), paquets d'installation, relais
     d'établissement et hébergé, configuration de poste poussée aux
     agents et changement de relais (RECONF-1 à RECONF-3), deux modes de
@@ -406,7 +409,7 @@ s'éclaircira en avançant).
   réémission par la console de l'écran d'un poste diffusé ; limites de
   la conversation, zone tracée sur l'aperçu, qualité de la diffusion et
   fenêtre fermable chez l'élève confirmées par l'utilisateur (SPEC.md,
-  4.8).
+  4.9).
 - 2 novembre 2026, au début de l'étape 5 : l'étape « Rôles et
   confiance » est coupée en deux tranches (choix de l'utilisateur) :
   d'abord les mises à jour, les rôles et le journal d'audit, utiles tout
@@ -439,6 +442,13 @@ s'éclaircira en avançant).
   d'autre relais où basculer. La configuration est tenue par la seule
   console qui porte le relais, qui la signe avec la clé d'établissement
   (SPEC.md, 7.9 ; 7.6).
+- 5 novembre 2026, après l'étape 7, ajout demandé par l'utilisateur :
+  voir l'écran d'un poste en grand avant de le montrer à la classe
+  devient l'étape 8 ; les suivantes sont renumérotées (plusieurs
+  consoles sur une séance : 9 ; durcissement et diffusion : 13). La vue
+  en grand est une diffusion vers la seule console, qui devient la
+  diffusion vers la classe sans relancer la capture (SPEC.md, 4.9 ;
+  4.2).
 
 ### Questions ouvertes
 
@@ -1290,7 +1300,7 @@ CHAT-6, DIFF-5) :
 l'écran de l'enseignant tant qu'il le diffuse, avec la capture de
 `surveo-platform` en mode diffusion : 1600 pixels de large, 4 images/s
 au plus, une image inchangée renvoyée seulement toutes les deux
-secondes, la zone appliquée avant la réduction (SPEC.md, 4.8). Sous
+secondes, la zone appliquée avant la réduction (SPEC.md, 4.9). Sous
 Wayland, l'accord est demandé par le portail puis retenu
 (`jeton-capture.txt`). L'image d'un poste diffusé est réémise vers les
 autres postes et donne aussi sa miniature à la tuile, une par seconde.
@@ -1329,8 +1339,8 @@ console lui renvoie sa conversation s'il redémarre.
 - Barre d'actions : « Message » à côté de « Pause » (SEL-3), avec les
   messages prédéfinis, un fichier distribué auquel renvoyer, et
   « Enregistrer comme prédéfini ». « Plus » : « Diffuser mon écran » (ou
-  l'arrêter), « Montrer l'écran d'un poste » (un seul poste
-  sélectionné).
+  l'arrêter). L'écran d'un poste se montre à la classe depuis sa vue en
+  grand (4.2).
 - Bandeau de la diffusion en cours, avec « Arrêter la diffusion » et le
   nombre de postes qui la reçoivent.
 - Panneau : demandes d'aide dans l'ordre, avec depuis quand, « Traité »
@@ -1339,8 +1349,8 @@ console lui renvoie sa conversation s'il redémarre.
   récemment active d'abord, non lus marqués), fil d'un poste ou de toute
   la séance.
 - Tuile : main levée avec le rang, message non lu, écran montré ; menu
-  court : « Conversation », « Demande d'aide traitée », « Montrer son
-  écran à la classe » (SEL-5). Le menu s'ouvre vers la droite, pour ne
+  court : « Conversation », « Demande d'aide traitée », « Voir en
+  grand » (SEL-5, 4.2), « Arrêter de montrer son écran ». Le menu s'ouvre vers la droite, pour ne
   pas sortir du plan à la première colonne.
 - Préparer : « Messages prédéfinis » (ajouter, modifier, supprimer).
 - La confirmation de clôture dit que la diffusion s'arrête et que les
@@ -1424,6 +1434,107 @@ les conversations sont effacées.
   vingtaine de secondes à s'afficher (portail injoignable, comme en
   3.1).
 - Mode projection (PROJ-2 : conversations masquées) pas encore fait.
+
+### 4.2 Voir un écran en grand
+
+Huitième tranche de la phase 4, ajoutée le 5 novembre 2026 avant
+« Plusieurs consoles sur une séance ». Version 0.8.0, protocole 8 : les
+agents 0.5 à 0.7 se mettent à jour par la console 0.8 (7.5).
+
+**Règles couvertes** : FOCUS-1 à FOCUS-7 ; AFF-3 (mode focus) ; SEL-5
+(« Voir en grand » dans le menu de la tuile) ; critères 9 à 11 du
+chapitre 4 de SPEC.md. FOCUS-8 attend le mode projection (PROJ), pas
+encore fait. Les noms des élèves (ELEVE) n'existant pas encore, la vue
+nomme le poste par son numéro et son libellé.
+
+**Principe** : la vue en grand est une diffusion vers la seule console.
+L'agent capture son écran en mode diffusion (1600 pixels, 4 images/s,
+comme pour DIFF-3) et envoie les images à la console, qui les montre
+sans les réémettre. « Montrer à la classe » ne change que l'identifiant
+porté par les images de la capture en cours : elles partent alors aussi
+vers les élèves, sans relancer la capture (sous Wayland, sans repasser
+par le portail). Un seul poste vers la console : 4 images/s de 200 Ko
+au plus, 6,4 Mbit/s.
+
+**Protocole 8** (`crates/surveo-protocol`) : `Command::Focus { session,
+focus }`, l'identifiant de la vue en grand ou aucun. Les images
+reviennent en trames `Cast` qui portent cet identifiant. Un échec de la
+capture passe par `screen` dans `Status` (`ScreenState::Unavailable`),
+comme pour les miniatures : c'est la vue de l'écran (PERSO-1), pas un
+partage. La vue est un bail : la console la renvoie toutes les
+`FOCUS_RENEW_MS` (3 s), le poste l'abandonne sans nouvelle pendant
+`FOCUS_LEASE_MS` (10 s).
+
+**L'agent** (`apps/agent/src/core.rs`) : `Capturing::Focus(id)`, entre
+`Share` et `Thumbs` dans `sync_capture`, que la couche « écrans » soit
+affichée ou non. Passer de `Focus` à `Share`, ou l'inverse, garde la
+capture et ne change que l'identifiant. Rien ne s'affiche chez l'élève
+(FOCUS-5). Le bail échu, une coupure du lien ou la sortie de la séance
+ramènent aux miniatures.
+
+**La console** (`apps/console/src/engine/comm.rs`) : une vue en grand au
+plus, état de l'affichage hors de `seance.json` (`open_focus`,
+`close_focus`). Le bail est renouvelé par `tick`, la vue renvoyée au
+retour du poste par `comm_resync`. Une image qui porte l'identifiant de
+la vue va à la vue sans être réémise ; une image de la diffusion d'un
+poste vu en grand va aux deux (`StationFrame`). `start_cast` refuse
+l'écran d'un poste dont la vue n'est pas ouverte (FOCUS-4). La vue se
+ferme à la clôture, et quand le poste annonce une autre séance ; elle
+reste ouverte pendant la diffusion et à son arrêt (FOCUS-6). Un poste
+déconnecté garde sa vue, qui l'attend. L'application
+(`apps/console/src/main.rs`) sert la dernière image par le protocole
+`focus` (autorisé dans la politique de sécurité des contenus, comme
+`cast`), annoncée par l'événement `focus-frame` ; la tuile en tire sa
+miniature une fois par seconde.
+
+**Interface de la console** (`ui/console`) : `Focus.svelte` prend la
+place du plan dans l'espace Séance. En-tête : « Retour au plan » (et
+Échap), poste et libellé, « Taille réelle » ou « Ajuster »
+(`naturalWidth / devicePixelRatio` : un pixel de l'image par pixel de
+l'écran, avec défilement), « Montrer à la classe » ou, pendant la
+diffusion, « Arrêter la diffusion » et « Montré à la classe · 1/1
+poste ». Poste déconnecté, écran non visible, accord de l'élève attendu
+(poste personnel) : la vue le dit à la place de l'image. Tuile :
+double-clic, et « Voir en grand » dans le menu (« Arrêter de montrer son
+écran » pendant la diffusion). Barre d'actions : « Voir en grand » quand
+un seul poste de la séance est sélectionné.
+
+**Tests** (`cargo test`, 175, et une mesure ignorée par défaut) :
+console (vue ouverte, image de la vue non réémise, bail renouvelé avec
+le même identifiant, diffusion refusée hors de la vue puis montrée
+depuis la vue, vue fermée pendant la diffusion qui continue, une vue en
+remplace une autre, rien vers un poste déconnecté et renvoi à son
+retour, fermeture quand le poste annonce une autre séance et à la
+clôture) ; séance de bout en bout avec un vrai agent (images de la vue
+en grand, élève non averti, diffusion depuis la vue, vue en grand
+reprise à l'arrêt de la diffusion, miniatures reprises à la fermeture,
+et bail échu : sans renouvellement, le poste revient de lui-même aux
+miniatures, entre 6 et 15 s après le dernier renouvellement).
+
+**Vérifié dans l'interface réelle** (5 novembre 2026, Fedora 44, écran X
+virtuel de 1920 × 1080 avec xfwm4, console et deux agents, l'un avec un
+écran factice, l'autre avec la capture X11 réelle, pilotés au clic) :
+vue en grand ouverte par double-clic (couche « écrans » masquée), par le
+menu de la tuile et par la barre d'actions ; « Taille réelle » à 640
+pixels pour l'écran factice, à 1600 pixels avec défilement pour la
+capture réelle ; rien de changé sur l'indicateur de l'élève ; « Montrer
+à la classe » : bandeau « reçue par 1/1 », « M. Durand montre votre
+écran à la classe. » chez l'élève, fenêtre de diffusion chez l'autre
+poste ; vue fermée pendant la diffusion, qui continue ; Échap ramène au
+plan ; vue fermée, les miniatures reviennent sur les tuiles ; « Plus »
+ne propose plus « Montrer l'écran d'un poste ». Un défaut trouvé ainsi
+et corrigé : la politique de sécurité des contenus de la console
+n'autorisait que les images du protocole `cast`.
+
+**Limites, à éprouver en salle**
+
+- Le passage de la vue en grand à la diffusion sans relancer la capture
+  n'est vérifié que par le code : sous X11 la relance ne se voit pas, et
+  le cas Wayland (portail) n'a pas été essayé.
+- Windows : pas encore lancé.
+- Une vue en grand par console ; avec plusieurs consoles sur une séance
+  (étape 9), chacune aura la sienne, chaque poste n'ayant qu'une
+  capture.
 
 ## 5. IA
 
@@ -1643,7 +1754,7 @@ mises à jour (7.5).
 ROLE-3 pour ce qui existe (espace Administrer), CONF-1 (la console qui
 crée l'établissement détient les trois rôles), CONF-3 (le poste vérifie
 le rôle à chaque commande), ESPACE-3. Hors de la tranche : appairage,
-retrait et plusieurs consoles (PAIR, MULTI : 6.4 et étape 8), outils
+retrait et plusieurs consoles (PAIR, MULTI : 6.4 et étape 9), outils
 techniques bruts (ROLE-4).
 
 - **Certificat** (`crates/surveo-identity`) : le certificat d'une console
@@ -1704,8 +1815,8 @@ les agents 0.5 se mettent à jour par la console 0.6 (7.5).
 **Règles couvertes** : PAIR-1 à PAIR-11, RELAIS-7, MULTI-5 ; critères 4
 et 5 du chapitre 6 de SPEC.md. Hors de la tranche : la configuration
 partagée (RECONF, plans et listes communes, tranche 7, 7.6), plusieurs
-consoles sur une même séance (MULTI-1 à MULTI-4, étape 8) et la mise à
-jour des consoles (étape 9). L'appairage par un technicien sans le rôle
+consoles sur une même séance (MULTI-1 à MULTI-4, étape 9) et la mise à
+jour des consoles (étape 10). L'appairage par un technicien sans le rôle
 établissement reste une question ouverte (SPEC.md, 6.10).
 
 **Code et échange** (`crates/surveo-identity/src/pairing.rs`) : le code
@@ -1839,7 +1950,7 @@ pouvoir en ouvrir une dans sa salle, puis est retirée et refusée.
   relais n'est pas tenu à l'écart (chiffrement de bout en bout, SPEC.md
   6.10).
 - Une console jointe dépend de celle qui porte le relais : fermée, plus
-  de relais (relais d'établissement, étape 12).
+  de relais (relais d'établissement, étape 13).
 - Le relais remet les rendus et les morceaux de fichier d'un poste à
   toutes les consoles ; seule celle de la séance les garde.
 - Deux appairages ouverts sur un même réseau : la nouvelle console essaie
@@ -2183,8 +2294,8 @@ dernière fois (SPEC.md, 7.9).
 
 **Règles couvertes** : MAJ-1 pour les agents, MAJ-2 à MAJ-8 ; critères
 6, 7, 9 et 10 du chapitre 7 de SPEC.md. Hors de la tranche : la mise à
-jour des consoles (MAJ-1, étape 9) et le mode déployé par
-l'établissement (MODE-1, étape 12). Depuis la tranche 6, seule la
+jour des consoles (MAJ-1, étape 10) et le mode déployé par
+l'établissement (MODE-1, étape 13). Depuis la tranche 6, seule la
 console qui porte le relais propose les mises à jour (RELAIS-7).
 
 **Clé du projet et versions signées** (`crates/surveo-identity`,
@@ -2308,7 +2419,7 @@ dans la seconde et le poste revient en 0.5.1.
 
 - Windows : le remplacement de l'exécutable en cours et la relance n'ont
   pas encore été éprouvés sur un vrai poste Windows.
-- La console ne se met pas à jour elle-même (étape 9). Une mise à jour
+- La console ne se met pas à jour elle-même (étape 10). Une mise à jour
   ne remplace que l'exécutable de l'agent : une version qui aurait
   besoin d'un autre fichier (une autre `WebView2Loader.dll`) devrait le
   livrer autrement.
@@ -2316,7 +2427,7 @@ dans la seconde et le poste revient en 0.5.1.
   une nouvelle clé publique et réinstaller les agents à la main. Elle
   est à sauvegarder hors de ce poste. Volée, elle permettrait de signer
   du code pour tous les postes : à garder hors ligne quand la diffusion
-  sera publique (étape 12).
+  sera publique (étape 13).
 - Un agent 0.4 ne sait pas se mettre à jour : passer à la 0.5 demande
   d'arrêter l'agent en cours sur chaque poste, puis de lancer le nouveau
   (LISEZMOI).
@@ -2331,9 +2442,9 @@ jour par la console 0.7 (7.5).
 **Règles couvertes** : RECONF-4 à RECONF-8 pour les salles, les plans
 et les listes communes, entre consoles ; SALLE-2 d'une console à
 l'autre. Hors de la tranche : la configuration de poste poussée aux
-agents et le changement de relais (RECONF-1 à RECONF-3, étape 12),
-plusieurs consoles sur une séance (MULTI-1 à MULTI-4, étape 8), la mise
-à jour des consoles (étape 9). Le découpage est consigné dans les
+agents et le changement de relais (RECONF-1 à RECONF-3, étape 13),
+plusieurs consoles sur une séance (MULTI-1 à MULTI-4, étape 9), la mise
+à jour des consoles (étape 10). Le découpage est consigné dans les
 décisions (Architecture, SPEC.md 7.9).
 
 **Configuration signée** (`crates/surveo-identity`, `SignedConfig`) :
@@ -2423,12 +2534,12 @@ la même configuration.
 - Pas encore éprouvé avec deux vraies consoles sur deux postes.
 - Fermée, la console qui porte le relais n'emporte pas seulement le
   relais : plus personne ne modifie les plans. Avec un relais
-  d'établissement autonome (étape 12), il faudra désigner qui tient la
+  d'établissement autonome (étape 13), il faudra désigner qui tient la
   configuration (question ouverte, SPEC.md 7.10).
 - Pas encore de renommage ni de suppression d'une salle, ni de poste
   changé de salle : la salle d'un poste vient de son paquet.
 - Les postes ne reçoivent pas la configuration : ils n'en ont pas
-  besoin tant que le relais est dans la console (étape 12).
+  besoin tant que le relais est dans la console (étape 13).
 - Le journal d'audit reste propre à chaque console : une modification
   demandée par une console jointe est consignée chez celle qui porte le
   relais.
@@ -2440,10 +2551,14 @@ la même configuration.
 La charte est celle de la maquette validée (`maquette/console-surveo.html`),
 reprise par les interfaces dans `ui/shared/base.css` sous forme de
 variables CSS : la maquette et les interfaces partagent les mêmes noms et
-les mêmes valeurs.
+les mêmes valeurs. Les deux palettes sont dans `ui/shared/light.css` et
+`ui/shared/dark.css`.
 
-- **Couleurs** : palette de GitHub, en thème clair et sombre classique,
-  suivant le réglage du système (ACCES-3). Sombre : fond `#0d1117`,
+- **Couleurs** : palette de GitHub, en thème clair et sombre classique.
+  La console suit le réglage du système (`dark.css` importé sous
+  `prefers-color-scheme: dark`) ; l'agent est toujours sombre (ACCES-3) :
+  il importe `dark.css` après `base.css`, et ses fenêtres prennent le
+  thème sombre de Tauri, barre de titre comprise. Sombre : fond `#0d1117`,
   surfaces `#161b22` et `#1c2128`, traits `#30363d`, texte `#e6edf3`,
   accent bleu `#58a6ff`. Clair : fond `#f6f8fa`, surfaces blanches,
   accent `#0969da`. Les états ont chacun leur couleur (vert « dans la
@@ -2455,6 +2570,11 @@ les mêmes valeurs.
   les numéros et les heures, livrées avec l'application.
 - **Icônes** : celles de la maquette, tracées au trait
   (`ui/shared/Icon.svelte`).
+- **Une feuille de style par interface** : Vite livre d'un bloc le CSS de
+  toutes les fenêtres de l'agent. Une fenêtre ne style donc son `body`
+  que sous son nom (`body[data-window=…]`, posé par `ui/agent/App.svelte`) :
+  sans cela, le fond sombre de la fenêtre de diffusion s'appliquait au
+  panneau élève, illisible sous Windows en thème clair (5 novembre 2026).
 
 **Décision** (31 octobre 2026, demande de l'utilisateur après les premiers
 essais) : la palette vert-gris d'origine est remplacée par celle de

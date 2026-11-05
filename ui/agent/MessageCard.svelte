@@ -41,7 +41,7 @@
 {/if}
 
 <style>
-  :global(body) { overflow: auto; }
+  :global(body[data-window='message']) { overflow: auto; }
   .card { min-height: 100vh; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; border: 2px solid var(--accent); border-radius: 12px; }
   h1 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; color: var(--accent); }
   h1 small { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 13px; }

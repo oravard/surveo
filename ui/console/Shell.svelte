@@ -1,14 +1,16 @@
 <script lang="ts">
   // Espaces de la console (SPEC.md, ESPACE-1, ESPACE-2) : Séance (plan de
-  // la salle, panneau latéral, barre d'actions), Préparer (la
-  // bibliothèque) et Administrer, selon les rôles (ESPACE-3). Changer
-  // d'espace ne ferme pas la séance, qu'un bandeau rappelle (ESPACE-4).
+  // la salle ou écran d'un poste en grand (FOCUS-1), panneau latéral,
+  // barre d'actions), Préparer (la bibliothèque) et Administrer, selon
+  // les rôles (ESPACE-3). Changer d'espace ne ferme pas la séance, qu'un
+  // bandeau rappelle (ESPACE-4).
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
-  import { ui, selection, hasRight, type DialogKind } from './store.svelte';
+  import { ui, selection, hasRight, call, type DialogKind } from './store.svelte';
   import TopBar from './TopBar.svelte';
   import Banners from './Banners.svelte';
   import Plan from './Plan.svelte';
+  import Focus from './Focus.svelte';
   import Panel from './Panel.svelte';
   import ActionBar from './ActionBar.svelte';
   import OpenSession from './OpenSession.svelte';
@@ -23,11 +25,14 @@
   const hide = () => (dialog = null);
 
   const view = $derived(ui.view!);
+  const focused = $derived(view.room?.stations.find((s) => s.member === view.session?.focus) ?? null);
 
   function onkeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || dialog) return;
-    // Échap ferme d'abord la fenêtre d'action ouverte, puis désélectionne.
+    // Échap ferme d'abord la fenêtre d'action ouverte, puis la vue en
+    // grand (FOCUS-3), puis désélectionne.
     if (ui.pop) ui.pop = null;
+    else if (focused && ui.space === 'seance') call('close_focus');
     else {
       ui.placing = null;
       selection.clear();
@@ -55,7 +60,9 @@
   {:else}
   <Banners />
   <div class="main">
-    {#if view.room}
+    {#if view.room && focused}
+      <Focus station={focused} />
+    {:else if view.room}
       <Plan {show} />
     {:else}
       <section class="stage empty">

@@ -208,6 +208,17 @@ enum Capturing {
     Thumbs,
     /// Écran du poste diffusé à la classe (DIFF-3).
     Share(String),
+    /// Vue en grand sur la console seule (FOCUS-1), à la qualité d'une
+    /// diffusion.
+    Focus(String),
+}
+
+impl Capturing {
+    /// Capture à la qualité d'une diffusion : passer de l'une à l'autre
+    /// ne change que l'identifiant porté par les images (IMPL.md, 4.2).
+    fn cast_quality(&self) -> bool {
+        matches!(self, Capturing::Share(_) | Capturing::Focus(_))
+    }
 }
 
 struct Active {
@@ -224,6 +235,9 @@ struct Agent {
     session: Option<Active>,
     /// L'enseignant affiche les écrans (AFF-4).
     screens: bool,
+    /// Vue en grand demandée par la console (FOCUS-1), et la fin de son
+    /// bail.
+    focus: Option<(String, Instant)>,
     capture: Option<(Capturing, Capture)>,
     /// Numéro de la capture en cours, pour écarter les images d'une
     /// capture déjà arrêtée.
@@ -300,6 +314,7 @@ pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Futu
             ui,
             session: None,
             screens: false,
+            focus: None,
             capture: None,
             generation: 0,
             screen: ScreenState::Off,
@@ -353,6 +368,8 @@ impl Agent {
                     }
                     self.peda.lock().unwrap().set_connected(false, now_ms());
                     self.comm.lock().unwrap().set_connected(false);
+                    // La console renvoie la vue en grand au retour du poste.
+                    self.focus = None;
                     self.stop_capture();
                     self.failed = None;
                 }
@@ -506,6 +523,12 @@ impl Agent {
                     self.leave_session();
                     send(&mut sink, &self.status()).await?;
                 }
+                // Bail échu : la console ne regarde plus l'écran en grand.
+                _ = sleep_until(self.focus.as_ref().map(|f| f.1)) => {
+                    self.focus = None;
+                    self.sync_capture();
+                    send(&mut sink, &self.status()).await?;
+                }
                 Some(()) = self.changes_rx.recv() => {
                     // L'élève a pu accepter de partager son écran (DIFF-4).
                     self.sync_capture();
@@ -632,7 +655,20 @@ impl Agent {
                 self.comm.lock().unwrap().cast(cast);
                 (true, None)
             }
-            Command::Tp { .. } | Command::Files { .. } | Command::Poll { .. } | Command::Message { .. } | Command::Chat { .. } | Command::Help { .. } | Command::Cast { .. } => {
+            // Rien ne s'affiche chez l'élève (FOCUS-5) ; la capture suit
+            // après la commande (`sync_capture`).
+            Command::Focus { session, focus } if self.in_session(&session) => {
+                self.focus = focus.map(|id| (id, Instant::now() + Duration::from_millis(FOCUS_LEASE_MS)));
+                (true, None)
+            }
+            Command::Tp { .. }
+            | Command::Files { .. }
+            | Command::Poll { .. }
+            | Command::Message { .. }
+            | Command::Chat { .. }
+            | Command::Help { .. }
+            | Command::Cast { .. }
+            | Command::Focus { .. } => {
                 (false, Some("hors séance".into()))
             }
             Command::Update { update } => match self.updater.lock().unwrap().offer(update, now_ms()) {
@@ -708,19 +744,22 @@ impl Agent {
             log::info!("séance {} quittée : poste dans son état d'origine", s.info.id);
         }
         self.screens = false;
+        self.focus = None;
         self.stop_capture();
         self.ui.session(None);
     }
 
     /// Ce que la capture doit servir : l'écran partagé à la classe
-    /// (DIFF-3), sinon les miniatures si l'enseignant affiche les écrans
-    /// (AFF-4), sinon rien. Sous Wayland, une seule capture à la fois
-    /// reprend l'accord mémorisé par le jeton.
+    /// (DIFF-3), sinon la vue en grand (FOCUS-1), sinon les miniatures si
+    /// l'enseignant affiche les écrans (AFF-4), sinon rien. Sous Wayland,
+    /// une seule capture à la fois reprend l'accord mémorisé par le jeton.
     fn sync_capture(&mut self) {
         let wanted = if self.session.is_none() {
             None
         } else if let Some(id) = self.comm.lock().unwrap().wanted_share() {
             Some(Capturing::Share(id))
+        } else if let Some((id, _)) = &self.focus {
+            Some(Capturing::Focus(id.clone()))
         } else if self.screens {
             Some(Capturing::Thumbs)
         } else {
@@ -734,6 +773,15 @@ impl Agent {
             return;
         }
         self.failed = None;
+        // De la vue en grand à la diffusion, ou l'inverse : même capture,
+        // sans repasser par le portail sous Wayland.
+        if let (Some((what, _)), Some(next)) = (&mut self.capture, &wanted) {
+            if what.cast_quality() && next.cast_quality() {
+                *what = next.clone();
+                self.set_capture_state(next);
+                return;
+            }
+        }
         self.stop_capture();
         match wanted {
             Some(what) => self.start_capture(what),
@@ -747,13 +795,10 @@ impl Agent {
         let token = self.setup.dir.join(setup::TOKEN_FILE);
         let mut opts = match what {
             Capturing::Thumbs => CaptureOptions::thumbnails(token),
-            Capturing::Share(_) => CaptureOptions::cast(token),
+            Capturing::Share(_) | Capturing::Focus(_) => CaptureOptions::cast(token),
         };
         opts.synthetic = self.setup.synthetic_screen;
-        match what {
-            Capturing::Thumbs => self.screen = ScreenState::Starting,
-            Capturing::Share(_) => self.share = ShareState::On,
-        }
+        self.set_capture_state(&what);
         let cap = capture::start(
             opts,
             Arc::new(move |ev| {
@@ -770,6 +815,21 @@ impl Agent {
         self.share = ShareState::Off;
     }
 
+    /// État annoncé au début d'une capture. La vue en grand est la vue de
+    /// l'écran (PERSO-1), comme les miniatures ; la diffusion, un partage.
+    fn set_capture_state(&mut self, what: &Capturing) {
+        match what {
+            Capturing::Thumbs | Capturing::Focus(_) => {
+                self.screen = ScreenState::Starting;
+                self.share = ShareState::Off;
+            }
+            Capturing::Share(_) => {
+                self.screen = ScreenState::Off;
+                self.share = ShareState::On;
+            }
+        }
+    }
+
     /// Image ou échec de la capture en cours : la trame à envoyer, et
     /// l'état du poste s'il a changé.
     fn capture_event(&mut self, ev: CaptureEvent) -> Vec<Outgoing> {
@@ -778,12 +838,15 @@ impl Agent {
         let mut out = vec![];
         match ev {
             CaptureEvent::Frame(jpeg) => match what {
-                Capturing::Thumbs => {
+                Capturing::Thumbs | Capturing::Focus(_) => {
                     if self.screen != ScreenState::On {
                         self.screen = ScreenState::On;
                         out.push(Outgoing::Status);
                     }
-                    out.push(Outgoing::Frame(BinKind::Thumbnail, jpeg));
+                    out.push(match what {
+                        Capturing::Focus(id) => Outgoing::Frame(BinKind::Cast, encode_cast(&id, &jpeg)),
+                        _ => Outgoing::Frame(BinKind::Thumbnail, jpeg),
+                    });
                 }
                 Capturing::Share(id) => out.push(Outgoing::Frame(BinKind::Cast, encode_cast(&id, &jpeg))),
             },
@@ -791,7 +854,7 @@ impl Agent {
                 self.capture = None;
                 self.failed = Some(what.clone());
                 match what {
-                    Capturing::Thumbs => self.screen = ScreenState::Unavailable { reason },
+                    Capturing::Thumbs | Capturing::Focus(_) => self.screen = ScreenState::Unavailable { reason },
                     Capturing::Share(_) => self.share = ShareState::Unavailable { reason },
                 }
                 out.push(Outgoing::Status);

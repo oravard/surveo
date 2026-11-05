@@ -14,7 +14,8 @@
 //! à chaque changement, les miniatures par `thumb` et les retours
 //! d'action par `notice`. L'image de la diffusion en cours, pour son
 //! aperçu, est servie par le protocole `cast` ; l'événement `cast-frame`
-//! annonce chaque nouvelle image.
+//! annonce chaque nouvelle image. De même pour l'écran du poste vu en
+//! grand (FOCUS-1) : protocole `focus`, événement `focus-frame`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -44,7 +45,10 @@ struct Shared {
     capture: Mutex<Option<TeacherCapture>>,
     /// Dernière image de la diffusion, pour l'aperçu (protocole `cast`).
     preview: Mutex<Option<Vec<u8>>>,
-    /// Dernière miniature tirée de l'écran diffusé de chaque poste.
+    /// Dernière image du poste vu en grand (protocole `focus`).
+    focus: Mutex<Option<Vec<u8>>>,
+    /// Dernière miniature tirée de l'écran diffusé, ou vu en grand, de
+    /// chaque poste.
     share_thumbs: Mutex<std::collections::HashMap<String, Instant>>,
     /// Jeton de restauration du portail de capture (Wayland).
     token_file: PathBuf,
@@ -488,6 +492,25 @@ fn start_cast(app: tauri::AppHandle, members: Vec<MemberId>, source: Option<Memb
     act(&app, |e, now| e.start_cast(&members, source.as_deref(), now))
 }
 
+/// Voir l'écran d'un poste en grand (FOCUS-1).
+#[tauri::command]
+fn open_focus(app: tauri::AppHandle, member: MemberId) -> Res<()> {
+    let opened = app.state::<Shared>().engine.lock().unwrap().focused().cloned();
+    if opened.as_ref() != Some(&member) {
+        *app.state::<Shared>().focus.lock().unwrap() = None;
+    }
+    act(&app, |e, now| e.open_focus(&member, now))
+}
+
+#[tauri::command]
+fn close_focus(app: tauri::AppHandle) -> Res<()> {
+    *app.state::<Shared>().focus.lock().unwrap() = None;
+    act(&app, |e, _| {
+        e.close_focus();
+        Ok(())
+    })
+}
+
 #[tauri::command]
 fn stop_cast(app: tauri::AppHandle) -> Res<()> {
     act(&app, |e, _| e.stop_cast())
@@ -636,21 +659,28 @@ fn on_frame(app: &tauri::AppHandle, f: Frame) {
                 app.state::<Shared>().engine.lock().unwrap().handle_chunk(member, payload, now_ms());
                 publish(app);
             }
-            // Écran d'un poste diffusé à la classe (DIFF-3) : réémis vers les
-            // autres postes, montré dans l'aperçu, et sa tuile garde une
-            // miniature par seconde.
+            // Écran d'un poste diffusé à la classe (DIFF-3), réémis vers les
+            // autres postes, ou vu en grand (FOCUS-1) : montré dans l'aperçu
+            // ou la vue en grand, et sa tuile garde une miniature par
+            // seconde.
             Some((BinKind::Cast, member, payload)) => {
                 let shared = app.state::<Shared>();
-                let jpeg = shared.engine.lock().unwrap().station_cast_frame(member, payload).map(<[u8]>::to_vec);
-                if let Some(jpeg) = jpeg {
+                let frame = shared.engine.lock().unwrap().station_cast_frame(member, payload).map(|f| (f.jpeg.to_vec(), f.cast, f.focus));
+                if let Some((jpeg, cast, focus)) = frame {
                     let due = shared.share_thumbs.lock().unwrap().get(member).is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
                     if due {
                         shared.share_thumbs.lock().unwrap().insert(member.to_string(), Instant::now());
                         let data = base64::engine::general_purpose::STANDARD.encode(&jpeg);
                         let _ = app.emit("thumb", Thumb { member: member.into(), data });
                     }
-                    *shared.preview.lock().unwrap() = Some(jpeg);
-                    let _ = app.emit("cast-frame", ());
+                    if focus {
+                        *shared.focus.lock().unwrap() = Some(jpeg.clone());
+                        let _ = app.emit("focus-frame", ());
+                    }
+                    if cast {
+                        *shared.preview.lock().unwrap() = Some(jpeg);
+                        let _ = app.emit("cast-frame", ());
+                    }
                 }
             }
             None => {}
@@ -691,12 +721,22 @@ fn main() {
             relay: Mutex::new(None),
             capture: Mutex::new(None),
             preview: Mutex::new(None),
+            focus: Mutex::new(None),
             share_thumbs: Mutex::default(),
             token_file,
         })
         // Dernière image de la diffusion, pour son aperçu dans le panneau.
         .register_uri_scheme_protocol("cast", |ctx, _req| {
             let image = ctx.app_handle().state::<Shared>().preview.lock().unwrap().clone();
+            let r = tauri::http::Response::builder().header("Cache-Control", "no-store");
+            match image {
+                Some(jpeg) => r.header("Content-Type", "image/jpeg").body(jpeg).unwrap(),
+                None => r.status(404).body(Vec::new()).unwrap(),
+            }
+        })
+        // Dernière image du poste vu en grand (FOCUS-1).
+        .register_uri_scheme_protocol("focus", |ctx, _req| {
+            let image = ctx.app_handle().state::<Shared>().focus.lock().unwrap().clone();
             let r = tauri::http::Response::builder().header("Cache-Control", "no-store");
             match image {
                 Some(jpeg) => r.header("Content-Type", "image/jpeg").body(jpeg).unwrap(),
@@ -777,6 +817,8 @@ fn main() {
             read_chat,
             help_done,
             start_cast,
+            open_focus,
+            close_focus,
             stop_cast,
             set_cast_zone,
             open_rendus,

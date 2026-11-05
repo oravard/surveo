@@ -1,6 +1,7 @@
 // État de l'interface : l'état complet publié par le cœur Rust
 // (événement `state`), les dernières miniatures (`thumb`), l'image de la
-// diffusion en cours (`cast-frame`, servie par le protocole `cast`), les
+// diffusion en cours (`cast-frame`, servie par le protocole `cast`) et
+// celle du poste vu en grand (`focus-frame`, protocole `focus`), les
 // messages passagers (`notice`, plus ceux de l'interface), la sélection
 // et l'horloge.
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
@@ -40,11 +41,25 @@ export const ui = $state({
   conv: null as string | null,
   /** Numéro de la dernière image de la diffusion (DIFF-1). */
   castFrame: 0,
+  /** Numéro de la dernière image du poste vu en grand (FOCUS-1). */
+  focusFrame: 0,
 });
 
 /** Adresse de la dernière image de la diffusion, servie par la console. */
 export function castSrc(n: number): string {
   return `${convertFileSrc('frame', 'cast')}?n=${n}`;
+}
+
+/** Adresse de la dernière image du poste vu en grand. */
+export function focusSrc(n: number): string {
+  return `${convertFileSrc('frame', 'focus')}?n=${n}`;
+}
+
+/** Ouvre l'écran d'un poste en grand, à la place du plan (FOCUS-3). */
+export function openFocus(member: string) {
+  ui.pop = null;
+  if (ui.view?.session?.focus !== member) ui.focusFrame = 0;
+  call('open_focus', { member });
 }
 
 /** Ouvre la conversation d'un poste dans le panneau, et la marque lue. */
@@ -130,6 +145,7 @@ export async function start() {
   });
   await listen<Thumb>('thumb', (e) => thumbs.set(e.payload.member, e.payload.data));
   await listen('cast-frame', () => ui.castFrame++);
+  await listen('focus-frame', () => ui.focusFrame++);
   await listen<Notice>('notice', (e) => {
     const { undo, ...n } = e.payload;
     // « Annuler » pendant quelques secondes (RETOUR-3).

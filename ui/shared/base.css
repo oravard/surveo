@@ -5,33 +5,13 @@
 @import '@fontsource/atkinson-hyperlegible/700.css';
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/600.css';
+@import './light.css';
+@import './dark.css' (prefers-color-scheme: dark);
 
 :root {
-  --bg: #f6f8fa; --surface: #ffffff; --surface-2: #f0f3f6; --ink: #1f2328; --muted: #59636e; --line: #d1d9e0;
-  --accent: #0969da; --accent-soft: #ddf4ff; --accent-ink: #ffffff;
-  --help: #9a6700; --help-soft: #fff8c5;
-  --late: #cf222e; --late-soft: #ffebe9;
-  --restrict: #8250df; --restrict-soft: #fbefff;
-  --ok: #1a7f37; --ok-soft: #dafbe1;
-  --bar: #24292f; --bar-2: #32383f; --bar-ink: #f0f6fc; --bar-muted: #9198a1;
-  --shadow: 0 1px 2px rgba(31, 35, 40, 0.07), 0 6px 22px rgba(31, 35, 40, 0.07);
   --sans: 'Atkinson Hyperlegible', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #0d1117; --surface: #161b22; --surface-2: #1c2128; --ink: #e6edf3; --muted: #8b949e; --line: #30363d;
-    --accent: #58a6ff; --accent-soft: #15243a; --accent-ink: #0d1117;
-    --help: #d29922; --help-soft: #2e2412;
-    --late: #f85149; --late-soft: #3a1d1f;
-    --restrict: #bc8cff; --restrict-soft: #2a2141;
-    --ok: #3fb950; --ok-soft: #14301e;
-    --bar: #21262d; --bar-2: #30363d; --bar-ink: #f0f6fc; --bar-muted: #8b949e;
-    --shadow: 0 1px 2px rgba(1, 4, 9, 0.4), 0 6px 22px rgba(1, 4, 9, 0.35);
-  }
-}
-
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.4; }

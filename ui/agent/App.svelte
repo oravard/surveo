@@ -15,6 +15,9 @@
   import Consent from './Consent.svelte';
 
   const route = location.hash.slice(1);
+  // Le CSS de toutes les fenêtres est livré d'un bloc : chaque fenêtre ne
+  // style son `body` que sous son nom (`body[data-window=…]`).
+  document.body.dataset.window = route.split('/')[0] || 'error';
 </script>
 
 {#if route === 'indicator'}

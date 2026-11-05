@@ -442,6 +442,8 @@ pub struct SessionView {
     pub chats: Vec<ChatView>,
     pub messages: Vec<MessageView>,
     pub cast: Option<CastView>,
+    /// Poste dont l'écran est vu en grand (FOCUS-1).
+    pub focus: Option<String>,
 }
 
 /// Mode examen de la séance (EXAM-1).

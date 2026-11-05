@@ -1,7 +1,7 @@
 <script lang="ts">
   // Communication de la séance dans le panneau (SPEC.md, PANNEAU-1) :
   // demandes d'aide dans leur ordre (AIDE-2, AIDE-3), diffusion en cours
-  // avec son aperçu et la zone diffusée (DIFF-1, SPEC.md 4.8), messages
+  // avec son aperçu et la zone diffusée (DIFF-1, SPEC.md 4.9), messages
   // pas encore remis (MSG-5, RETOUR-2), conversations (CHAT-1, CHAT-3).
   import Icon from '$shared/Icon.svelte';
   import { hhmm, duration } from '$shared/time';

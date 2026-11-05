@@ -1,5 +1,6 @@
-//! Communication dans la séance (SPEC.md, chap. 4 ; IMPL.md, 4.1) :
-//! messages, conversations, demandes d'aide, diffusion d'écran.
+//! Communication dans la séance (SPEC.md, chap. 4 ; IMPL.md, 4.1 et
+//! 4.2) : messages, conversations, demandes d'aide, diffusion d'écran,
+//! vue en grand de l'écran d'un poste.
 //!
 //! Tout vit avec la séance (`seance.json`) et disparaît à sa clôture
 //! (CHAT-6, DIFF-5). Un poste qui se reconnecte reçoit sa conversation,
@@ -16,6 +17,25 @@ use std::collections::BTreeSet;
 use surveo_identity::random_id;
 use surveo_protocol::*;
 
+/// Vue en grand de l'écran d'un poste (FOCUS-1).
+pub(super) struct FocusRun {
+    pub(super) member: MemberId,
+    /// Identifiant porté par les images de la vue.
+    id: String,
+    /// Dernier envoi au poste, pour renouveler le bail.
+    sent_ms: u64,
+}
+
+/// Image de l'écran d'un poste, et où la montrer.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StationFrame<'a> {
+    pub jpeg: &'a [u8],
+    /// Image de la diffusion : l'aperçu du panneau.
+    pub cast: bool,
+    /// Image du poste vu en grand : la vue en grand.
+    pub focus: bool,
+}
+
 /// Au-delà de ce débit, la console écarte les messages d'un élève ;
 /// l'agent le retient déjà à [`CHAT_BURST`] et le lui dit (CHAT-5).
 const CONSOLE_BURST: usize = 2 * CHAT_BURST;
@@ -28,6 +48,7 @@ impl Engine {
         self.unread.clear();
         self.said.clear();
         self.help_sent.clear();
+        self.focus = None;
     }
 
     /// Un poste rejoint la séance ou y revient : sa conversation, la
@@ -43,6 +64,9 @@ impl Engine {
         }
         if let Some(c) = self.cast_cmd(member) {
             self.send(to.clone(), c);
+        }
+        if self.focus.as_ref().is_some_and(|f| f.member == member) {
+            self.send_focus(now);
         }
         for info in waiting {
             let mid = info.id.clone();
@@ -372,6 +396,8 @@ impl Engine {
         ensure!(self.session.is_some(), "La diffusion n'existe que pendant une séance.");
         if let Some(m) = source {
             ensure!(self.reachable(m), "Ce poste n'est pas connecté à la séance.");
+            // L'enseignant ne montre jamais un écran sans l'avoir vu (FOCUS-4).
+            ensure!(self.focus.as_ref().is_some_and(|f| f.member == m), "Ouvrez d'abord l'écran de ce poste en grand.");
         }
         let to: Option<BTreeSet<MemberId>> = (!members.is_empty()).then(|| members.iter().filter(|m| Some(m.as_str()) != source).cloned().collect());
         if to.as_ref().is_some_and(|t| t.is_empty()) {
@@ -428,7 +454,7 @@ impl Engine {
     }
 
     /// Zone de l'écran de l'enseignant à diffuser, ou tout l'écran
-    /// (DIFF-1 ; SPEC.md, 4.8).
+    /// (DIFF-1 ; SPEC.md, 4.9).
     pub fn set_cast_zone(&mut self, zone: Option<Zone>) -> Result<()> {
         if let Some(z) = zone {
             let ok = [z.x, z.y, z.w, z.h].iter().all(|v| v.is_finite()) && z.x >= 0.0 && z.y >= 0.0 && z.w >= 0.05 && z.h >= 0.05 && z.x + z.w <= 1.0001 && z.y + z.h <= 1.0001;
@@ -491,17 +517,80 @@ impl Engine {
         true
     }
 
-    /// Image de l'écran d'un poste diffusé (trame [`BinKind::Cast`] du
-    /// poste `from`), réémise vers les autres postes ; rend l'image pour
-    /// l'aperçu, ou rien si elle n'appartient pas à la diffusion en cours.
-    pub fn station_cast_frame<'a>(&self, from: &str, payload: &'a [u8]) -> Option<&'a [u8]> {
+    /// Image de l'écran d'un poste (trame [`BinKind::Cast`] du poste
+    /// `from`) : celle de la diffusion est réémise vers les autres postes,
+    /// celle de la vue en grand ne va qu'à la console (FOCUS-1). Rend
+    /// l'image et où la montrer, ou rien si elle n'appartient à aucune des
+    /// deux.
+    pub fn station_cast_frame<'a>(&self, from: &str, payload: &'a [u8]) -> Option<StationFrame<'a>> {
         let (id, jpeg) = decode_cast(payload)?;
-        let c = self.session.as_ref()?.cast.as_ref()?;
-        if c.id != id || c.source.as_deref() != Some(from) {
-            return None;
+        let cast = self.session.as_ref()?.cast.as_ref().is_some_and(|c| c.id == id && c.source.as_deref() == Some(from));
+        let focused = self.focus.as_ref().is_some_and(|f| f.member == from);
+        let focus = focused && (cast || self.focus.as_ref().is_some_and(|f| f.id == id));
+        if cast {
+            self.forward_cast(payload);
         }
-        self.forward_cast(payload);
-        Some(jpeg)
+        (cast || focus).then_some(StationFrame { jpeg, cast, focus })
+    }
+
+    // --- Vue en grand (FOCUS-1 à FOCUS-7) ------------------------------------
+
+    /// Ouvre l'écran d'un poste en grand : le poste le capture comme pour
+    /// une diffusion, vers la console seule (IMPL.md, 4.2). Une autre vue
+    /// ouverte se ferme.
+    pub fn open_focus(&mut self, member: &str, now: u64) -> Result<()> {
+        ensure!(self.session.is_some(), "La vue en grand n'existe que pendant une séance.");
+        ensure!(self.reachable(member), "Ce poste n'est pas connecté à la séance.");
+        if self.focus.as_ref().is_some_and(|f| f.member == member) {
+            return Ok(());
+        }
+        self.close_focus();
+        self.focus = Some(FocusRun { member: member.into(), id: random_id(), sent_ms: 0 });
+        self.send_focus(now);
+        Ok(())
+    }
+
+    /// Ferme la vue en grand ; le poste revient aux miniatures, ou reste
+    /// diffusé si la diffusion de son écran continue (FOCUS-6, FOCUS-7).
+    pub fn close_focus(&mut self) {
+        let Some(f) = self.focus.take() else { return };
+        let Some(sid) = self.session.as_ref().map(|s| s.id.clone()) else { return };
+        if self.online.contains_key(&f.member) {
+            self.send(Target::Members(vec![f.member]), Command::Focus { session: sid, focus: None });
+        }
+    }
+
+    /// Poste dont l'écran est vu en grand.
+    pub fn focused(&self) -> Option<&MemberId> {
+        self.focus.as_ref().map(|f| &f.member)
+    }
+
+    /// Envoie (ou renouvelle) la vue en grand au poste.
+    fn send_focus(&mut self, now: u64) {
+        let Some(sid) = self.session.as_ref().map(|s| s.id.clone()) else { return };
+        let Some(f) = self.focus.as_mut() else { return };
+        f.sent_ms = now;
+        let (member, id) = (f.member.clone(), f.id.clone());
+        if self.online.contains_key(&member) {
+            self.send(Target::Members(vec![member]), Command::Focus { session: sid, focus: Some(id) });
+        }
+    }
+
+    /// Renouvelle le bail de la vue en grand ([`FOCUS_RENEW_MS`]).
+    pub(super) fn focus_tick(&mut self, now: u64) {
+        if self.focus.as_ref().is_some_and(|f| now.saturating_sub(f.sent_ms) >= FOCUS_RENEW_MS) {
+            self.send_focus(now);
+        }
+    }
+
+    /// Le poste vu en grand annonce une autre séance : il l'a quittée, la
+    /// vue se ferme (FOCUS-7). Un poste qui revient sans séance va la
+    /// rejoindre : la vue l'attend.
+    pub(super) fn focus_status(&mut self, from: &str, session: Option<&SessionId>) {
+        let current = self.session.as_ref().map(|s| &s.id);
+        if self.focus.as_ref().is_some_and(|f| f.member == from) && session.is_some_and(|x| Some(x) != current) {
+            self.focus = None;
+        }
     }
 
     // --- Vue ---------------------------------------------------------------
@@ -798,6 +887,9 @@ mod tests {
         let (mut e, rec, _) = engine();
         let sid = in_session(&mut e, &["a", "b", "c"]);
         rec.take();
+        // Jamais sans l'avoir vu en grand (FOCUS-4).
+        assert!(e.start_cast(&[], Some("a"), T0).is_err());
+        e.open_focus("a", T0).unwrap();
         e.start_cast(&[], Some("a"), T0).unwrap();
         let sent_casts = casts(&rec);
         // La source sait que son écran est montré (DIFF-3) ; les autres le
@@ -809,7 +901,7 @@ mod tests {
 
         // L'image du poste repart vers les deux autres, pas vers lui.
         let payload = encode_cast(&id, b"ecran");
-        assert_eq!(e.station_cast_frame("a", &payload), Some(&b"ecran"[..]));
+        assert_eq!(e.station_cast_frame("a", &payload), Some(StationFrame { jpeg: b"ecran", cast: true, focus: true }));
         let frame = rec.1.lock().unwrap().pop().unwrap();
         assert_eq!(decode_fanout_frame(&frame).unwrap().1, vec!["b", "c"]);
         assert_eq!(e.station_cast_frame("b", &payload), None, "seule la source diffuse");
@@ -823,6 +915,7 @@ mod tests {
         assert!(replaced.iter().any(|(m, c)| m == "a" && c.is_none()));
 
         // Poste personnel qui refuse (DIFF-4) : la diffusion s'arrête.
+        e.open_focus("c", T0).unwrap();
         e.start_cast(&[], Some("c"), T0).unwrap();
         e.take_notices();
         status(&mut e, "c", &sid, None, ShareState::Asking);
@@ -835,6 +928,76 @@ mod tests {
         e.start_cast(&[], None, T0).unwrap();
         e.close_session(T0 + 1000, false).unwrap();
         assert!(e.teacher_cast().is_none());
+    }
+
+    fn focuses(rec: &Recorder) -> Vec<(MemberId, Option<String>)> {
+        sent(rec).into_iter().filter_map(|(_, m, c)| match c {
+            Command::Focus { focus, .. } => Some((m, focus)),
+            _ => None,
+        }).collect()
+    }
+
+    #[test]
+    fn a_station_seen_in_large_reaches_the_console_only() {
+        let (mut e, rec, _) = engine();
+        let sid = in_session(&mut e, &["a", "b"]);
+        rec.take();
+        e.open_focus("a", T0).unwrap();
+        let [(m, Some(id))] = &focuses(&rec)[..] else { panic!("vue en grand non envoyée") };
+        assert_eq!(m, "a");
+        let id = id.clone();
+        assert_eq!(e.view().session.unwrap().focus.as_deref(), Some("a"));
+        assert!(casts(&rec).is_empty(), "rien n'est diffusé (FOCUS-5)");
+
+        // Ses images vont à la vue en grand, sans être réémises.
+        let payload = encode_cast(&id, b"ecran");
+        assert_eq!(e.station_cast_frame("a", &payload), Some(StationFrame { jpeg: b"ecran", cast: false, focus: true }));
+        assert!(rec.1.lock().unwrap().is_empty());
+        assert_eq!(e.station_cast_frame("b", &payload), None);
+
+        // Le bail se renouvelle, avec le même identifiant.
+        e.tick(T0 + 1000);
+        assert!(focuses(&rec).is_empty());
+        e.tick(T0 + FOCUS_RENEW_MS);
+        assert_eq!(focuses(&rec), [("a".into(), Some(id.clone()))]);
+
+        // Montré à la classe depuis la vue, qui reste ouverte (FOCUS-6) ;
+        // l'arrêt de la diffusion ne la ferme pas.
+        e.start_cast(&[], Some("a"), T0).unwrap();
+        let cast = e.view().session.unwrap().cast.unwrap().id;
+        assert_eq!(e.station_cast_frame("a", &encode_cast(&cast, b"x")), Some(StationFrame { jpeg: b"x", cast: true, focus: true }));
+        e.close_focus();
+        assert_eq!(focuses(&rec), [("a".into(), None)]);
+        assert!(e.view().session.unwrap().cast.is_some(), "la diffusion continue");
+        assert!(e.start_cast(&[], Some("a"), T0).is_err());
+        e.stop_cast().unwrap();
+
+        // Une autre vue remplace la première ; le poste qui revient la
+        // retrouve.
+        e.open_focus("a", T0).unwrap();
+        e.open_focus("b", T0).unwrap();
+        let f = focuses(&rec);
+        assert_eq!(f.len(), 3);
+        assert_eq!(f[1], ("a".into(), None));
+        assert_eq!(f[2].0, "b");
+        e.handle(ToConsole::Offline { member: "b".into() }, T0);
+        e.tick(T0 + 10 * FOCUS_RENEW_MS);
+        assert!(focuses(&rec).is_empty(), "rien vers un poste déconnecté");
+        assert_eq!(e.view().session.unwrap().focus.as_deref(), Some("b"));
+        let p = presence(&e, "b");
+        e.handle(ToConsole::Online { agent: p }, T0);
+        assert_eq!(focuses(&rec), [("b".into(), f[2].1.clone())]);
+
+        // Le poste annonce une autre séance : la vue se ferme (FOCUS-7).
+        status(&mut e, "b", "autre-seance", None, ShareState::Off);
+        assert!(e.view().session.unwrap().focus.is_none());
+
+        // Fermée aussi à la clôture.
+        status(&mut e, "b", &sid, None, ShareState::Off);
+        e.open_focus("b", T0).unwrap();
+        e.close_session(T0 + 1000, false).unwrap();
+        assert!(e.focused().is_none());
+        assert!(e.open_focus("b", T0).is_err());
     }
 
     #[test]

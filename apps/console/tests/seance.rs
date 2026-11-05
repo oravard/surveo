@@ -7,9 +7,9 @@
 //! écran diffusé. Une seconde console rejoint l'établissement par un code,
 //! se joint au relais de la première, puis en est retirée.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use surveo_agent::comm::{CommHelp, CommView};
 use surveo_agent::core::{self, AgentSetup, SessionView, Ui};
 use surveo_agent::peda::{PanelView, RenduState};
@@ -21,7 +21,7 @@ use surveo_console::{now_ms, DEFAULT_DURATION_MS};
 use surveo_identity::{new_member_id, random_id, Identity};
 use surveo_platform::proxy::MemoryProxy;
 use surveo_console::library::{Model, PollModel};
-use surveo_protocol::{decode_console_frame, BinKind, Overrun, ScreenState, ShareState, Step, ToConsole, WebPolicy, WebState};
+use surveo_protocol::{decode_console_frame, BinKind, Overrun, ScreenState, ShareState, Step, ToConsole, WebPolicy, WebState, FOCUS_LEASE_MS, FOCUS_RENEW_MS};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use surveo_relay_core::{Frame, Relay, RelayConfig};
 
@@ -96,8 +96,9 @@ async fn minimal_session_from_station_to_console() {
     let engine = Arc::new(Mutex::new(engine));
     let thumbs = Arc::new(AtomicUsize::new(0));
     let shared = Arc::new(AtomicUsize::new(0));
+    let focused = Arc::new(AtomicUsize::new(0));
     {
-        let (engine, thumbs, shared) = (engine.clone(), thumbs.clone(), shared.clone());
+        let (engine, thumbs, shared, focused) = (engine.clone(), thumbs.clone(), shared.clone(), focused.clone());
         let mut frames = local.frames;
         tokio::spawn(async move {
             while let Some(f) = frames.recv().await {
@@ -109,13 +110,32 @@ async fn minimal_session_from_station_to_console() {
                             assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
                             thumbs.fetch_add(1, Ordering::Relaxed);
                         }
-                        // Écran du poste diffusé, réémis par la console (DIFF-3).
-                        (BinKind::Cast, member, payload) => {
-                            if engine.lock().unwrap().station_cast_frame(member, payload).is_some() {
+                        // Écran du poste diffusé, réémis par la console (DIFF-3),
+                        // ou vu en grand (FOCUS-1).
+                        (BinKind::Cast, member, payload) => match engine.lock().unwrap().station_cast_frame(member, payload) {
+                            Some(f) if f.cast => {
                                 shared.fetch_add(1, Ordering::Relaxed);
                             }
-                        }
+                            Some(_) => {
+                                focused.fetch_add(1, Ordering::Relaxed);
+                            }
+                            None => {}
+                        },
                     },
+                }
+            }
+        });
+    }
+    // Échéances, comme dans l'application : le bail de la vue en grand
+    // est renouvelé (FOCUS_RENEW_MS), sauf quand le test suspend le tic.
+    let ticking = Arc::new(AtomicBool::new(true));
+    {
+        let (ticker, ticking) = (engine.clone(), ticking.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if ticking.load(Ordering::Relaxed) {
+                    ticker.lock().unwrap().tick(now_ms());
                 }
             }
         });
@@ -317,9 +337,17 @@ async fn minimal_session_from_station_to_console() {
     engine.lock().unwrap().stop_cast().unwrap();
     until("diffusion arrêtée", || comm().cast.is_none()).await;
 
-    // Écran du poste montré à la classe (DIFF-3) : l'élève en est informé,
-    // ses images montent vers la console ; à l'arrêt, les miniatures
-    // reprennent.
+    // Écran du poste vu en grand (FOCUS-1) : ses images montent vers la
+    // console seule, et l'élève n'en voit rien (FOCUS-5).
+    assert!(engine.lock().unwrap().start_cast(&[], Some(&member), now_ms()).is_err(), "pas sans l'avoir vu (FOCUS-4)");
+    engine.lock().unwrap().open_focus(&member, now_ms()).unwrap();
+    until("images de la vue en grand reçues", || focused.load(Ordering::Relaxed) >= 2).await;
+    assert!(comm().sharing.is_none() && comm().cast.is_none());
+    assert_eq!(tile().screen, ScreenState::On);
+
+    // Montré à la classe depuis la vue (DIFF-3) : l'élève en est informé,
+    // ses images repartent vers les autres postes ; à l'arrêt, la vue en
+    // grand continue, puis, fermée, les miniatures reprennent.
     engine.lock().unwrap().start_cast(&[], Some(&member), now_ms()).unwrap();
     until("élève informé", || comm().sharing.is_some_and(|s| !s.asking)).await;
     until("images du poste reçues", || shared.load(Ordering::Relaxed) >= 2).await;
@@ -327,8 +355,26 @@ async fn minimal_session_from_station_to_console() {
     assert!(tile().sharing);
     engine.lock().unwrap().stop_cast().unwrap();
     until("partage arrêté", || comm().sharing.is_none()).await;
+    let n = focused.load(Ordering::Relaxed);
+    until("vue en grand reprise", || focused.load(Ordering::Relaxed) > n).await;
+    engine.lock().unwrap().close_focus();
     let n = thumbs.load(Ordering::Relaxed);
     until("miniatures reprises", || thumbs.load(Ordering::Relaxed) > n).await;
+
+    // Une console qui ne renouvelle plus la vue en grand (fermée, lien
+    // coupé) : le poste revient de lui-même aux miniatures.
+    engine.lock().unwrap().open_focus(&member, now_ms()).unwrap();
+    until("vue en grand rouverte", || tile().screen == ScreenState::On && focused.load(Ordering::Relaxed) > n).await;
+    ticking.store(false, Ordering::Relaxed);
+    let n = thumbs.load(Ordering::Relaxed);
+    let lease = Instant::now();
+    while thumbs.load(Ordering::Relaxed) == n {
+        assert!(lease.elapsed() < Duration::from_millis(FOCUS_LEASE_MS + 5_000), "bail de la vue en grand jamais échu");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(lease.elapsed() >= Duration::from_millis(FOCUS_LEASE_MS - FOCUS_RENEW_MS - 1_000), "bail échu trop tôt");
+    ticking.store(true, Ordering::Relaxed);
+    engine.lock().unwrap().close_focus();
     engine.lock().unwrap().start_cast(&[], None, now_ms()).unwrap();
     until("diffusion annoncée", || comm().cast.is_some()).await;
 
@@ -582,7 +628,7 @@ async fn a_joined_console_shares_the_rooms_of_the_relay_console() {
 
     // Un technicien rejoint l'établissement, puis le relais.
     let code = host.lock().unwrap().start_pairing(&[Right::Teacher, Right::Technician], now_ms()).unwrap();
-    let (grant, secret, via) = remote::pair(&code, "M. Petit", Some(&addr), "0.7.0", 47965).await.unwrap();
+    let (grant, secret, via) = remote::pair(&code, "M. Petit", Some(&addr), "0.8.1", 47965).await.unwrap();
     let mut tech = Engine::new(Store::new(tmp.join("console-2")), now_ms()).unwrap();
     tech.join_establishment(grant, secret, "M. Petit", &via, now_ms()).unwrap();
     let (me, trust, known) = tech.client_identity().unwrap();

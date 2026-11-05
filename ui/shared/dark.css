@@ -1,0 +1,14 @@
+/* Palette sombre : la console la prend quand le système est en sombre
+   (base.css) ; l'agent la prend toujours, quel que soit le thème du
+   système, en l'important après base.css (IMPL.md, 9.1). */
+:root {
+  color-scheme: dark;
+  --bg: #0d1117; --surface: #161b22; --surface-2: #1c2128; --ink: #e6edf3; --muted: #8b949e; --line: #30363d;
+  --accent: #58a6ff; --accent-soft: #15243a; --accent-ink: #0d1117;
+  --help: #d29922; --help-soft: #2e2412;
+  --late: #f85149; --late-soft: #3a1d1f;
+  --restrict: #bc8cff; --restrict-soft: #2a2141;
+  --ok: #3fb950; --ok-soft: #14301e;
+  --bar: #21262d; --bar-2: #30363d; --bar-ink: #f0f6fc; --bar-muted: #8b949e;
+  --shadow: 0 1px 2px rgba(1, 4, 9, 0.4), 0 6px 22px rgba(1, 4, 9, 0.35);
+}

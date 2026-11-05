@@ -22,7 +22,7 @@
 {/if}
 
 <style>
-  :global(body) { overflow: auto; }
+  :global(body[data-window='poll']) { overflow: auto; }
   .card { min-height: 100vh; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; border: 2px solid var(--accent); border-radius: 12px; }
   h1 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; color: var(--accent); }
   .later { margin-top: auto; display: flex; justify-content: flex-end; }

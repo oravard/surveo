@@ -268,7 +268,7 @@ pub struct HelpRequest {
 }
 
 /// Zone de l'écran diffusée, en fractions de sa largeur et de sa hauteur
-/// (DIFF-1 ; SPEC.md, 4.8).
+/// (DIFF-1 ; SPEC.md, 4.9).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, ts_rs::TS)]
 #[ts(export)]
 pub struct Zone {

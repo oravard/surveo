@@ -16,7 +16,7 @@
 </div>
 
 <style>
-  :global(body) { background: transparent; overflow: hidden; }
+  :global(body[data-window='notice']) { background: transparent; overflow: hidden; }
   .notice {
     height: 100vh; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--bar); color: var(--bar-ink);
     border-radius: 10px; font-size: 14px; line-height: 1.3; user-select: none;

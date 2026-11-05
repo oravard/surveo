@@ -2,6 +2,6 @@
 
 /**
  * Zone de l'écran diffusée, en fractions de sa largeur et de sa hauteur
- * (DIFF-1 ; SPEC.md, 4.8).
+ * (DIFF-1 ; SPEC.md, 4.9).
  */
 export type Zone = { x: number, y: number, w: number, h: number, };
