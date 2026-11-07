@@ -4,14 +4,15 @@
   // et peut renvoyer à un fichier distribué. Les messages prédéfinis se
   // gèrent dans Préparer ; on en enregistre un d'ici d'un geste.
   import Icon from '$shared/Icon.svelte';
-  import { ui, call, toast } from './store.svelte';
+  import { ui, call, toast, guest } from './store.svelte';
   import Pop from './Pop.svelte';
 
   let { members, scope, onclose }: { members: string[]; scope: string; onclose: () => void } = $props();
 
   const MAX = 1000;
   const presets = $derived(ui.view!.library.messages);
-  const files = $derived(ui.view!.session?.files ?? []);
+  // Seule la responsable renvoie à un fichier qu'elle a distribué.
+  const files = $derived(guest() ? [] : (ui.view!.session?.files ?? []));
   let text = $state('');
   let file = $state('');
 

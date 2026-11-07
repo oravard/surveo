@@ -3,7 +3,8 @@
 //! communication (chap. 4) dans [`comm`], les mises à jour des postes
 //! (7.6) dans [`update`], les consoles de l'établissement (6.5) dans
 //! [`consoles`], la configuration de l'établissement — salles, plans et
-//! listes communes (RECONF-6) — dans [`config`]. Les actions sensibles
+//! listes communes (RECONF-6) — dans [`config`], plusieurs consoles sur
+//! une séance (MULTI-1 à MULTI-11) dans [`multi`]. Les actions sensibles
 //! sont consignées au journal d'audit (AUDIT-1), que lit le rôle
 //! établissement.
 //!
@@ -21,6 +22,7 @@
 mod comm;
 mod config;
 mod consoles;
+mod multi;
 mod peda;
 mod update;
 
@@ -97,6 +99,8 @@ struct Pending {
     /// L'action peut être annulée (RETOUR-3).
     undo: Option<u64>,
     deadline_ms: u64,
+    /// Faite pour cette console jointe, à qui revient le retour (MULTI-8).
+    guest: Option<MemberId>,
 }
 
 impl Pending {
@@ -112,6 +116,7 @@ impl Pending {
             done_text: None,
             undo: None,
             deadline_ms,
+            guest: None,
         }
     }
 }
@@ -216,6 +221,14 @@ pub struct Engine {
     consoles: Vec<ConsolePresence>,
     /// Console jointe : adresses du relais de l'établissement.
     relays: Vec<String>,
+    /// Consoles jointes à la séance de celle-ci (MULTI-1).
+    guests: BTreeMap<MemberId, multi::Guest>,
+    /// Dernier état de la séance envoyé aux consoles jointes.
+    shared_sent: Option<String>,
+    /// Séances des autres consoles, par salle (MULTI-6).
+    announced: HashMap<RoomId, multi::Announced>,
+    /// Séance d'une autre console à laquelle celle-ci est jointe.
+    joined: Option<multi::Joined>,
     /// État du relais intégré, tenu par l'application.
     pub relay: RelayView,
     notices: Vec<Notice>,
@@ -340,6 +353,10 @@ impl Engine {
             revocations,
             consoles: Vec::new(),
             relays,
+            guests: BTreeMap::new(),
+            shared_sent: None,
+            announced: HashMap::new(),
+            joined: None,
             relay: RelayView::default(),
             notices: Vec::new(),
         };
@@ -448,10 +465,14 @@ impl Engine {
     }
 
     /// Relie la console au relais ; celle qui le porte lui donne la
-    /// configuration de l'établissement (RECONF-6).
+    /// configuration de l'établissement (RECONF-6). Les autres consoles
+    /// apprennent la séance de celle-ci ; une console jointe s'y retrouve
+    /// (MULTI-11).
     pub fn attach(&mut self, link: Box<dyn Link>) {
         self.link = Some(link);
         self.send_config();
+        self.announce();
+        self.rejoin();
     }
 
     pub fn take_notices(&mut self) -> Vec<Notice> {
@@ -554,11 +575,15 @@ impl Engine {
                 self.notice(what, Some(format!("{peer} : {reason}")), true);
             }
             ToConsole::Pair { conn, step } => self.pair_step(conn, step, now),
-            ToConsole::Consoles { consoles } => self.consoles = consoles,
+            ToConsole::Consoles { consoles } => {
+                self.consoles = consoles;
+                self.consoles_changed(now);
+            }
             ToConsole::Revoked { revocations } => self.revoked(&revocations),
             ToConsole::Config { config } => self.config_received(&config),
             ToConsole::Edit { from, name, rights, id, edit } => self.remote_edit(from, &name, &rights, id, edit, now),
             ToConsole::Edited { id, error } => self.edited(id, error),
+            ToConsole::Peer { from, name, rights, msg } => self.peer(from, &name, &rights, msg, now),
         }
     }
 
@@ -602,7 +627,7 @@ impl Engine {
         if in_room {
             let to = Target::Members(vec![member.clone()]);
             self.send_session(to.clone(), now);
-            if self.session.as_ref().is_some_and(|s| s.screens) {
+            if self.screens_wanted() {
                 self.send(to.clone(), Command::Screens { on: true });
             }
             // Le poste réapplique les restrictions de la séance (RESTR-3),
@@ -719,6 +744,7 @@ impl Engine {
         if let Some(s) = &self.session {
             bail!("Une séance est déjà ouverte en {}.", self.room_name(&s.room));
         }
+        ensure!(self.joined.is_none(), "Quittez d'abord la séance à laquelle cette console est jointe.");
         let room = self.room.clone().ok_or_else(|| anyhow!("Choisissez d'abord une salle."))?;
         ensure!(self.elsewhere_in(&room).is_none(), "Une séance est déjà ouverte dans cette salle par une autre console.");
         ensure!(end_ms > now + 60_000, "L'heure de fin doit être dans le futur.");
@@ -757,6 +783,7 @@ impl Engine {
         let name = self.room_name(&room);
         self.audit("Séance ouverte", &name, now);
         self.send_session(Target::Room(room), now);
+        self.announce();
         Ok(())
     }
 
@@ -795,6 +822,7 @@ impl Engine {
     pub fn close_session(&mut self, now: u64, auto: bool) -> Result<()> {
         let s = self.session.take().ok_or_else(|| anyhow!("Aucune séance ouverte."))?;
         self.save_session();
+        self.announce_end(&s);
         let mut members = s.members.clone();
         members.extend(self.online.iter().filter(|(_, o)| o.session.as_ref() == Some(&s.id)).map(|(m, _)| m.clone()));
         let entries = members
@@ -826,13 +854,17 @@ impl Engine {
         Ok(())
     }
 
-    /// Afficher ou masquer les écrans (AFF-4).
+    /// Afficher ou masquer les écrans (AFF-4), pour cette console seule :
+    /// les postes envoient leurs miniatures tant qu'une console de la
+    /// séance les affiche (MULTI-7).
     pub fn set_screens(&mut self, on: bool) -> Result<()> {
+        if self.joined.is_some() {
+            return self.guest_screens(on);
+        }
         let s = self.session.as_mut().ok_or_else(|| anyhow!("Les écrans ne s'affichent que pendant une séance."))?;
         s.screens = on;
-        let room = s.room.clone();
         self.save_session();
-        self.send(Target::Room(room), Command::Screens { on });
+        self.send_screens();
         Ok(())
     }
 
@@ -842,9 +874,10 @@ impl Engine {
         self.online.values().filter(|o| o.presence.room.as_deref() == Some(room)).find_map(|o| o.session.as_ref().filter(|s| self.elsewhere(s)))
     }
 
-    /// Séance que cette console n'a pas ouverte.
+    /// Séance que cette console n'a pas ouverte, et à laquelle elle n'est
+    /// pas jointe.
     fn elsewhere(&self, session: &SessionId) -> bool {
-        self.session.as_ref().is_none_or(|s| &s.id != session) && !self.archive.sessions.iter().any(|a| &a.id == session)
+        self.current_session() != Some(session) && !self.archive.sessions.iter().any(|a| &a.id == session)
     }
 
     fn send_session(&mut self, to: Target, now: u64) {
@@ -855,6 +888,7 @@ impl Engine {
             teacher: s.teacher.clone(),
             remaining_ms: s.end_ms.saturating_sub(now),
             margin_ms: MARGIN_MS,
+            with: self.guest_names(),
         };
         self.send(to, Command::Session { session: info });
     }
@@ -1143,6 +1177,7 @@ impl Engine {
             }
         }
         changed |= self.poll_tick(now);
+        self.push_state(false);
         changed |= self.pairing_tick(now);
         self.focus_tick(now);
         self.rendus_tick(now);
@@ -1153,8 +1188,13 @@ impl Engine {
         self.pending = waiting;
         for p in done {
             let n = self.report(&p);
-            self.notices.push(n);
-            changed = true;
+            match &p.guest {
+                Some(g) => self.report_to_guest(g, n),
+                None => {
+                    self.notices.push(n);
+                    changed = true;
+                }
+            }
         }
         if let Some(c) = &mut self.closure {
             if now >= c.deadline_ms && c.entries.values().any(|e| *e == Restore::Pending) {
@@ -1238,20 +1278,10 @@ impl Engine {
 
     // --- Vue -------------------------------------------------------------
 
-    pub fn view(&self) -> ConsoleView {
-        let setup = match (&self.trust, &self.profile) {
-            (Some(t), Some(p)) => Some(SetupView {
-                etab_name: t.public.name.clone(),
-                teacher: p.teacher.clone(),
-                rights: p.console.credential.cert.rights.clone(),
-                version: CONSOLE_VERSION.into(),
-                holds_key: self.holds_key(),
-                hosts_relay: self.hosts_relay(),
-            }),
-            _ => None,
-        };
-        let session_id = self.session.as_ref().map(|s| s.id.clone());
-        let room = self.room.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).map(|r| RoomView {
+    /// Plan d'une salle et ses postes (SALLE-1, AFF-2).
+    fn room_view(&self, id: &str) -> Option<RoomView> {
+        let session_id = self.current_session().cloned();
+        self.rooms.iter().find(|r| r.id == id).map(|r| RoomView {
             id: r.id.clone(),
             name: r.name.clone(),
             cols: r.cols,
@@ -1298,8 +1328,12 @@ impl Engine {
                     }
                 })
                 .collect(),
-        });
-        let session = self.session.as_ref().map(|s| SessionView {
+        })
+    }
+
+    /// La séance de cette console (SEANCE-1).
+    fn session_view(&self) -> Option<SessionView> {
+        self.session.as_ref().map(|s| SessionView {
             id: s.id.clone(),
             room_id: s.room.clone(),
             room_name: self.room_name(&s.room),
@@ -1321,7 +1355,31 @@ impl Engine {
             messages: self.messages_view(),
             cast: self.cast_view(),
             focus: self.focused().cloned(),
-        });
+            lead: None,
+            guests: self.guests_view(),
+        })
+    }
+
+
+    pub fn view(&self) -> ConsoleView {
+        let setup = match (&self.trust, &self.profile) {
+            (Some(t), Some(p)) => Some(SetupView {
+                etab_name: t.public.name.clone(),
+                teacher: p.teacher.clone(),
+                rights: p.console.credential.cert.rights.clone(),
+                version: CONSOLE_VERSION.into(),
+                holds_key: self.holds_key(),
+                hosts_relay: self.hosts_relay(),
+            }),
+            _ => None,
+        };
+        let mut room = self.room.as_ref().and_then(|id| self.room_view(id));
+        // Séance d'une autre console à laquelle celle-ci est jointe : ce qu'en
+        // dit la responsable (MULTI-7).
+        if let Some(r) = room.as_mut().filter(|r| self.joined.as_ref().is_some_and(|j| j.room_id() == r.id)) {
+            r.stations = std::mem::take(&mut r.stations).into_iter().map(|st| self.joined_station(st)).collect();
+        }
+        let session = self.session_view().or_else(|| self.joined_view());
         let closure = self.closure.as_ref().map(|c| {
             let names = |st: Restore| -> Vec<String> {
                 c.entries.iter().filter(|(_, e)| **e == st).map(|(m, _)| self.station_name(m)).collect()
@@ -1337,6 +1395,7 @@ impl Engine {
         });
         ConsoleView {
             setup,
+            joinable: self.joinable_view(),
             relay: self.relay.clone(),
             rooms: self
                 .rooms

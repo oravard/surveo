@@ -23,7 +23,7 @@
 
 {#if m}
   <div class="card" role="alertdialog" aria-labelledby="msg-title" aria-describedby="msg-text" data-tauri-drag-region>
-    <h1 id="msg-title" data-tauri-drag-region><Icon name="msg" size={18} />Message de {comm.v?.teacher}<small class="mono">{hhmm(m.at_ms)}</small></h1>
+    <h1 id="msg-title" data-tauri-drag-region><Icon name="msg" size={18} />Message de {m.author ?? comm.v?.teacher}<small class="mono">{hhmm(m.at_ms)}</small></h1>
     <p id="msg-text">{m.text}</p>
     {#if m.file}
       <div class="file">

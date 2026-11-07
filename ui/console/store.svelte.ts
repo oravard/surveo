@@ -74,6 +74,19 @@ export function hasRight(r: Right): boolean {
   return ui.view?.setup?.rights.includes(r) ?? false;
 }
 
+/** Cette console est jointe à la séance d'une autre, qui en est
+ * responsable (MULTI-6) : elle observe et, avec le rôle enseignant,
+ * communique ; le reste n'est pas affiché (MULTI-8). */
+export function guest(): boolean {
+  return (ui.view?.session?.lead ?? null) !== null;
+}
+
+/** Elle peut écrire aux élèves et traiter les demandes d'aide : la
+ * responsable, ou une console jointe du rôle enseignant (MULTI-8). */
+export function canTalk(): boolean {
+  return !guest() || hasRight('teacher');
+}
+
 /** Postes sélectionnés (SEL-1). */
 export const selection = new SvelteSet<string>();
 

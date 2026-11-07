@@ -231,6 +231,19 @@ fn close_session(app: tauri::AppHandle) -> Res<()> {
     act(&app, |e, now| e.close_session(now, false))
 }
 
+/// Se joindre à la séance d'une autre console dans la salle choisie
+/// (MULTI-6), ou la quitter.
+#[tauri::command]
+fn join_session(app: tauri::AppHandle) -> Res<()> {
+    act(&app, |e, now| e.join_session(now))
+}
+
+#[tauri::command]
+fn leave_session(app: tauri::AppHandle) -> Res<()> {
+    *app.state::<Shared>().focus.lock().unwrap() = None;
+    act(&app, |e, now| e.leave_session(now))
+}
+
 #[tauri::command]
 fn set_screens(app: tauri::AppHandle, on: bool) -> Res<()> {
     act(&app, |e, _| e.set_screens(on))
@@ -781,6 +794,8 @@ fn main() {
             open_session,
             set_end,
             close_session,
+            join_session,
+            leave_session,
             set_screens,
             identify,
             set_pause,

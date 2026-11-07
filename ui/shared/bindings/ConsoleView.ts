@@ -4,6 +4,7 @@ import type { AuditView } from "./AuditView";
 import type { ClosureView } from "./ClosureView";
 import type { ConfigView } from "./ConfigView";
 import type { ConsolesView } from "./ConsolesView";
+import type { JoinableView } from "./JoinableView";
 import type { Library } from "./Library";
 import type { Limits } from "./Limits";
 import type { Lists } from "./Lists";
@@ -18,7 +19,12 @@ export type ConsoleView = {
 /**
  * Absent tant qu'aucun établissement n'est créé (CONF-1).
  */
-setup: SetupView | null, relay: RelayView, rooms: Array<RoomSummary>, 
+setup: SetupView | null, 
+/**
+ * Séance d'une autre console dans la salle choisie, à laquelle cette
+ * console peut se joindre (MULTI-6).
+ */
+joinable: JoinableView | null, relay: RelayView, rooms: Array<RoomSummary>, 
 /**
  * Salle choisie (SALLE-1).
  */

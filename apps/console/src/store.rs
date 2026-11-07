@@ -256,6 +256,10 @@ pub struct ChatEntry {
     pub text: String,
     #[serde(default)]
     pub file: Option<FileRef>,
+    /// Ligne de l'enseignant écrite par une console jointe, sous ce nom
+    /// (MULTI-9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
     pub at_ms: u64,
 }
 

@@ -3,10 +3,11 @@
   // place du plan : l'image telle que les élèves la recevraient, ajustée à
   // la place ou en taille réelle, pixel pour pixel (FOCUS-2). L'écran d'un
   // élève ne se montre à la classe que d'ici (FOCUS-4) ; la vue reste
-  // ouverte pendant la diffusion (FOCUS-6).
+  // ouverte pendant la diffusion (FOCUS-6). Une console jointe regarde
+  // sans montrer : la diffusion reste à la responsable (MULTI-8).
   import Icon from '$shared/Icon.svelte';
   import type { StationView } from '$shared/bindings/StationView';
-  import { ui, call, focusSrc } from './store.svelte';
+  import { ui, call, focusSrc, guest } from './store.svelte';
 
   let { station }: { station: StationView } = $props();
 
@@ -33,7 +34,9 @@
         title={real ? "Ajuster l'image à la place disponible" : "Afficher l'image pixel pour pixel, telle qu'elle part vers les élèves"}>
         <Icon name="expand" />{real ? 'Ajuster' : 'Taille réelle'}
       </button>
-      {#if cast}
+      {#if guest()}
+        <!-- La diffusion relève de la console responsable (MULTI-8). -->
+      {:else if cast}
         <button type="button" class="btn" onclick={() => call('stop_cast')}><Icon name="x" />Arrêter la diffusion</button>
       {:else}
         <button type="button" class="btn primary" disabled={!online} onclick={() => call('start_cast', { members: [], source: station.member })}

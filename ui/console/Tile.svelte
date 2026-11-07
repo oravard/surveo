@@ -7,21 +7,25 @@
   // quand l'enseignant affiche les écrans (AFF-4). Un clic sélectionne (SEL-1) ; le menu court porte
   // les actions propres au poste (SEL-5). Un double-clic ouvre son écran en
   // grand (FOCUS-3). Un fichier glissé dessus lui est distribué
-  // (DISTRIB-1).
+  // (DISTRIB-1). Une console jointe n'y trouve que ce que ses rôles lui
+  // permettent dans la séance d'une autre (MULTI-8).
   import Icon from '$shared/Icon.svelte';
   import type { StationView } from '$shared/bindings/StationView';
-  import { ui, selection, thumbs, call, distributeDropped, openConv, openFocus } from './store.svelte';
+  import { ui, selection, thumbs, call, distributeDropped, openConv, openFocus, canTalk } from './store.svelte';
   import { outside } from './outside';
 
   let {
     station,
     inSession,
+    lead,
     screensOn,
     ondragstart,
     onplacehere,
   }: {
     station: StationView;
     inSession: boolean;
+    /** Cette console est responsable de la séance (MULTI-2). */
+    lead: boolean;
     screensOn: boolean;
     ondragstart: (e: DragEvent) => void;
     onplacehere?: () => void;
@@ -31,7 +35,7 @@
   let fileOver = $state(false);
 
   function dropFiles(e: DragEvent) {
-    if (!inSession || !e.dataTransfer?.files.length) return;
+    if (!lead || !e.dataTransfer?.files.length) return;
     e.preventDefault();
     e.stopPropagation();
     fileOver = false;
@@ -39,7 +43,7 @@
   }
 
   function overFiles(e: DragEvent) {
-    if (inSession && station.state === 'in_session' && e.dataTransfer?.types.includes('Files')) {
+    if (lead && station.state === 'in_session' && e.dataTransfer?.types.includes('Files')) {
       e.preventDefault();
       e.stopPropagation();
       fileOver = true;
@@ -177,20 +181,24 @@
   {#if menu}
     <div class="menu" role="menu" use:outside={() => (menu = false)}>
       {#if inSession && station.state === 'in_session'}
-        <button role="menuitem" onclick={pause}>
-          <Icon name={station.pause === null ? 'pause' : 'play'} size={15} />{station.pause === null ? 'Mettre en pause' : 'Reprendre l’écran'}
-        </button>
-        <button role="menuitem" data-pop-toggle onclick={openApps}><Icon name="appx" size={15} />Applications ouvertes…</button>
-        <button role="menuitem" onclick={() => { menu = false; openConv(station.member); }}><Icon name="msg" size={15} />Conversation{station.unread ? ` (${station.unread})` : ''}</button>
-        {#if station.help !== null}
-          <button role="menuitem" onclick={() => { menu = false; call('help_done', { member: station.member }); }}><Icon name="hand" size={15} />Demande d'aide traitée</button>
+        {#if lead}
+          <button role="menuitem" onclick={pause}>
+            <Icon name={station.pause === null ? 'pause' : 'play'} size={15} />{station.pause === null ? 'Mettre en pause' : 'Reprendre l’écran'}
+          </button>
+          <button role="menuitem" data-pop-toggle onclick={openApps}><Icon name="appx" size={15} />Applications ouvertes…</button>
+        {/if}
+        {#if canTalk()}
+          <button role="menuitem" onclick={() => { menu = false; openConv(station.member); }}><Icon name="msg" size={15} />Conversation{station.unread ? ` (${station.unread})` : ''}</button>
+          {#if station.help !== null}
+            <button role="menuitem" onclick={() => { menu = false; call('help_done', { member: station.member }); }}><Icon name="hand" size={15} />Demande d'aide traitée</button>
+          {/if}
         {/if}
         <button role="menuitem" onclick={() => { menu = false; openFocus(station.member); }}><Icon name="expand" size={15} />Voir en grand</button>
-        {#if station.sharing}
+        {#if lead && station.sharing}
           <button role="menuitem" onclick={() => { menu = false; call('stop_cast'); }}><Icon name="cast" size={15} />Arrêter de montrer son écran</button>
         {/if}
       {/if}
-      {#if station.tp}
+      {#if lead && station.tp}
         <button role="menuitem" onclick={() => { menu = false; call('open_rendus', { member: station.member }); }}><Icon name="folder" size={15} />Ouvrir ses rendus</button>
       {/if}
       <button role="menuitem" onclick={identify} disabled={station.state === 'off'}><Icon name="target" size={15} />Identifier</button>

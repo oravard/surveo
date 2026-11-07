@@ -14,7 +14,7 @@ par les identifiants de règles.
 | 1. Maquette | `maquette/console-surveo.html`, validée (SPEC.md, 9.10) | Fait |
 | 2. Prototypes techniques | Lever les risques techniques un par un (ci-dessous) | Fait |
 | 3. Architecture | Composants, protocole, organisation du code, à partir des résultats de la phase 2 | Validée ([Architecture](#architecture)) ; questions ouvertes reportées au développement |
-| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 7 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance), [7.5](#75-mises-à-jour), [6.4](#64-appairer-une-console), [7.6](#76-reconfiguration-dune-salle)) |
+| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 9 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance), [7.5](#75-mises-à-jour), [6.4](#64-appairer-une-console), [7.6](#76-reconfiguration-dune-salle), [4.2](#42-voir-un-écran-en-grand), [6.5](#65-plusieurs-consoles-sur-une-séance)) |
 
 ### Phase 2 — prototypes techniques
 
@@ -167,7 +167,8 @@ l'agent est **autonome** pendant une coupure.
   l'état **autoritatif de la séance** — postes joints, noms de la séance,
   restrictions et TP appliqués, ordre de la file d'aide (AIDE-2), rendus
   reçus. Un poste qui se reconnecte se resynchronise depuis elle, via le
-  relais.
+  relais. Les consoles jointes à la séance en reçoivent une copie à chaque
+  changement, et lui demandent ce qu'elles veulent y faire (6.5).
 - **Relais** : route et ne bufferise qu'au minimum (dernière miniature par
   poste ; au besoin une courte file bornée de messages de séance pour un
   poste brièvement absent). Il ne persiste pas le contenu.
@@ -288,7 +289,7 @@ communes :
 | `surveo-relay-core` | `crates/` | Moteur du relais, autonome ou embarqué dans la console (7.4). |
 | `surveo-platform` | `crates/` | Capacités par OS : capture d'écran, démarrage de session, proxy de l'utilisateur, applications de la session, fichiers de l'utilisateur (Documents, ouverture), dossiers. |
 | `surveo-agent` | `apps/agent/` | Agent du poste élève : un cœur sans interface (`lib`) et l'application Tauri (`main`). |
-| `surveo-console` | `apps/console/` | Console : un cœur sans interface (`lib`, dont la liaison d'une console jointe au relais d'une autre et la configuration de l'établissement), l'application Tauri qui embarque le relais ou se joint à celui de l'établissement (`main`). |
+| `surveo-console` | `apps/console/` | Console : un cœur sans interface (`lib`, dont la liaison d'une console jointe au relais d'une autre, la configuration de l'établissement et plusieurs consoles sur une séance), l'application Tauri qui embarque le relais ou se joint à celui de l'établissement (`main`). |
 
 Le binaire relais autonome (relais d'établissement ou hébergé) viendra
 avec l'étape 13 ; le moteur est déjà le même.
@@ -356,8 +357,10 @@ les agents se mettent à jour par la console (7.5).
 8. **Voir un écran en grand** — fait ([4.2](#42-voir-un-écran-en-grand)) :
    l'écran d'un poste en grand sur la console, à la netteté de la
    diffusion, avant de le montrer à la classe (chap. 4).
-9. **Plusieurs consoles sur une séance** : responsable de séance, les
-   autres consoles observent et agissent selon leurs rôles (chap. 6).
+9. **Plusieurs consoles sur une séance** — fait
+   ([6.5](#65-plusieurs-consoles-sur-une-séance)) : responsable de
+   séance, les autres consoles observent et agissent selon leurs rôles
+   (chap. 6).
 10. **Mise à jour des consoles** : une console jointe reçoit la version
     de celle qui porte le relais (chap. 7).
 11. **IA** : classifieurs locaux, IA générative via le relais (chap. 5).
@@ -449,6 +452,15 @@ s'éclaircira en avançant).
   en grand est une diffusion vers la seule console, qui devient la
   diffusion vers la classe sans relancer la capture (SPEC.md, 4.9 ;
   4.2).
+- 7 novembre 2026, à l'étape 9, choix de l'utilisateur : une console
+  enseignant jointe observe et communique, sans restrictions ni
+  pédagogie ni diffusion ; on se joint par un geste explicite ; l'élève
+  voit le nom des consoles jointes ; la console responsable fermée, les
+  autres attendent son retour (SPEC.md, 6.9). Réalisation : la console
+  responsable reste seule à commander les postes ; les autres lui
+  demandent leurs actions par le relais, comme pour la configuration
+  (7.6), et reçoivent d'elle l'état de la séance. Seule la vue en grand
+  part directement vers le poste, qui tient un bail par console (6.5).
 
 ### Questions ouvertes
 
@@ -457,8 +469,10 @@ s'éclaircira en avançant).
   justifie.
 - Chiffrement de bout en bout consoles ↔ postes : quelle portée en v1,
   et que doit encore voir le relais pour router (6.10, 8.12) ?
-- Ce qui arrive à la séance si la console responsable se ferme en cours
-  (reprise par une autre console autorisée ?).
+- Reprise de la séance par une console jointe quand la console
+  responsable ne revient pas (SPEC.md, 6.10) ; aujourd'hui, les consoles
+  jointes attendent son retour et les postes tiennent la séance seuls
+  jusqu'à son échéance (6.5).
 
 ## 1. Séance et salle
 
@@ -1532,9 +1546,9 @@ n'autorisait que les images du protocole `cast`.
   n'est vérifié que par le code : sous X11 la relance ne se voit pas, et
   le cas Wayland (portail) n'a pas été essayé.
 - Windows : pas encore lancé.
-- Une vue en grand par console ; avec plusieurs consoles sur une séance
-  (étape 9), chacune aura la sienne, chaque poste n'ayant qu'une
-  capture.
+- Une vue en grand par console. Avec plusieurs consoles sur une séance,
+  chacune a la sienne : le poste tient un bail par console et ne capture
+  qu'une fois pour toutes (6.5).
 
 ## 5. IA
 
@@ -1754,7 +1768,7 @@ mises à jour (7.5).
 ROLE-3 pour ce qui existe (espace Administrer), CONF-1 (la console qui
 crée l'établissement détient les trois rôles), CONF-3 (le poste vérifie
 le rôle à chaque commande), ESPACE-3. Hors de la tranche : appairage,
-retrait et plusieurs consoles (PAIR, MULTI : 6.4 et étape 9), outils
+retrait et plusieurs consoles (PAIR, MULTI : 6.4 et 6.5), outils
 techniques bruts (ROLE-4).
 
 - **Certificat** (`crates/surveo-identity`) : le certificat d'une console
@@ -1773,10 +1787,12 @@ techniques bruts (ROLE-4).
   console, lus dans son certificat (une console embarquée les donne en
   s'attachant, `attach_console`), et les joint à chaque commande remise
   à un poste (`ToAgent::Command { from, rights, … }`).
-- **Agent** (`apps/agent/src/core.rs`) : chaque commande demande un rôle
-  (`Command::right` : la mise à jour demande le rôle technicien, tout le
-  reste le rôle enseignant) ; sans lui, le poste répond
-  « la console n'a pas le rôle enseignant » et n'exécute rien.
+- **Agent** (`apps/agent/src/core.rs`) : chaque commande demande l'un
+  de ses rôles (`Command::rights` : la mise à jour demande le rôle
+  technicien ; identifier un poste et le voir en grand, enseignant ou
+  technicien depuis la tranche 9 ; tout le reste le rôle enseignant) ;
+  sans lui, le poste répond « la console n'a pas le rôle enseignant » et
+  n'exécute rien.
 - **Interface** : l'espace Administrer n'apparaît qu'avec le rôle
   technicien ou établissement ; il montre les rôles de la console, et
   ses cartes suivent les rôles (mises à jour et postes : technicien ;
@@ -1815,8 +1831,8 @@ les agents 0.5 se mettent à jour par la console 0.6 (7.5).
 **Règles couvertes** : PAIR-1 à PAIR-11, RELAIS-7, MULTI-5 ; critères 4
 et 5 du chapitre 6 de SPEC.md. Hors de la tranche : la configuration
 partagée (RECONF, plans et listes communes, tranche 7, 7.6), plusieurs
-consoles sur une même séance (MULTI-1 à MULTI-4, étape 9) et la mise à
-jour des consoles (étape 10). L'appairage par un technicien sans le rôle
+consoles sur une même séance (MULTI-1 à MULTI-4, tranche 9, 6.5) et la
+mise à jour des consoles (étape 10). L'appairage par un technicien sans le rôle
 établissement reste une question ouverte (SPEC.md, 6.10).
 
 **Code et échange** (`crates/surveo-identity/src/pairing.rs`) : le code
@@ -1956,6 +1972,189 @@ pouvoir en ouvrir une dans sa salle, puis est retirée et refusée.
 - Deux appairages ouverts sur un même réseau : la nouvelle console essaie
   chaque relais qui répond, et un essai sur le mauvais compte comme une
   saisie erronée sur celui-ci.
+
+### 6.5 Plusieurs consoles sur une séance
+
+Neuvième tranche de la phase 4. Version 0.9.0, protocole 9 : une console
+0.8 et une console 0.9 se refusent ; les agents 0.5 à 0.8 se mettent à
+jour par la console 0.9 (7.5).
+
+**Règles couvertes** : MULTI-1 à MULTI-11 ; critères 7 à 10 du chapitre
+6 de SPEC.md. Les outils techniques (ROLE-4) n'existant pas encore, une
+console jointe du seul rôle technicien observe. Hors de la tranche : la
+reprise de la séance par une autre console (question ouverte, SPEC.md
+6.10) et la mise à jour des consoles (étape 10).
+
+**Principe** : la console responsable, celle qui a ouvert la séance,
+reste seule à commander les postes et à tenir l'état de la séance. Les
+autres consoles lui demandent ce qu'elles veulent y faire, par le
+relais, comme pour la configuration (7.6) ; elle vérifie leurs rôles et
+le fait en leur nom. En retour, elle leur envoie l'état de la séance à
+chaque changement. Seule la vue en grand part directement de la console
+jointe vers le poste : elle ne change rien à la séance.
+
+**Protocole 9** (`crates/surveo-protocol`) :
+
+- Entre consoles : `FromConsole::Peer { to, msg }`, vers une console ou
+  toutes les autres, remis en `ToConsole::Peer { from, name, rights,
+  msg }`. `PeerMsg` : `Session` (annonce d'une séance, ou sa fin),
+  `Join` (avec l'état de la couche « écrans » de la console jointe),
+  `Leave`, `Refused`, `State` (état de la séance, en JSON propre à la
+  console), `Act` (action demandée) et `Done` (sa réponse), `Notice`
+  (retour poste par poste d'une action faite pour la console jointe).
+- `SessionAction` : `Screens`, `Message`, `Chat`, `HelpDone`, chacune
+  avec les rôles qu'elle demande (MULTI-8).
+- Vers les postes : `SessionInfo::with`, les noms des consoles jointes ;
+  `ChatLine::author` et `MessageInfo::author`, le nom d'une console
+  jointe qui a écrit (MULTI-9). Champs facultatifs, omis quand ils sont
+  vides.
+- `Command::rights` remplace `Command::right` : identifier un poste et le
+  voir en grand demandent le rôle enseignant ou technicien.
+- `Command::Focus` garde sa forme, mais la vue en grand devient un bail
+  de la console émettrice : le poste en tient un par console.
+
+**Relais** (`crates/surveo-relay-core`) : il remet les `Peer` sans les
+lire, en y joignant le nom et les rôles lus dans le certificat de la
+console émettrice.
+
+**Console responsable** (`apps/console/src/engine/multi.rs`) :
+
+- Elle annonce sa séance à toutes les consoles à son ouverture, à son
+  attachement au relais et à chaque changement des consoles connectées,
+  et sa fin à la clôture.
+- Une console qui se joint doit avoir le rôle enseignant ou technicien,
+  sinon elle est refusée. Admise, elle entre dans la liste des consoles
+  jointes, qui n'est pas enregistrée : après un redémarrage de la
+  responsable, chacune se joint de nouveau d'elle-même. L'arrivée est
+  consignée au journal (« Console jointe à la séance », au nom de la
+  console jointe) et dite à l'enseignant (« La console de Mme Martin
+  s'est jointe à la séance ») ; la séance est renvoyée aux postes, dont
+  l'indicateur nomme désormais la console jointe.
+- L'état de la séance part vers les consoles jointes en JSON : la vue de
+  la séance (`SessionView`) et celle des postes de sa salle
+  (`StationView`), telles que la responsable les affiche. Il est comparé
+  au dernier envoi chaque seconde et après chaque action d'une console
+  jointe, et ne repart que s'il a changé.
+- Une action demandée est vérifiée (console jointe à cette séance, rôle
+  voulu), puis faite comme si l'enseignant l'avait faite, sous le nom de
+  la console jointe : ses lignes et ses messages portent son nom, et
+  n'effacent pas les messages non lus de la responsable. Le retour poste
+  par poste lui revient (`Pending::guest`, `PeerMsg::Notice`).
+- Les postes envoient leurs miniatures tant que l'une des consoles de la
+  séance affiche les écrans ; chacune ne les montre que si elle les a
+  affichées (MULTI-7).
+- Une console qui quitte la séance, ou n'est plus connectée au relais,
+  sort de la liste : départ consigné et dit, indicateur des postes mis à
+  jour, miniatures arrêtées si plus personne n'affiche les écrans. Les
+  actions d'une console jointe sans le rôle enseignant sont consignées
+  (« Écrans affichés », MULTI-10).
+
+**Console jointe** :
+
+- Elle garde la séance annoncée dans chaque salle. Dans la salle
+  choisie, l'interface le dit et propose de se joindre, si elle a le rôle
+  enseignant ou technicien, pas de séance à elle, et que la responsable
+  est connectée. Se joindre et quitter sont consignés à son propre
+  journal (« Séance rejointe », « Séance quittée »).
+- Elle montre la séance reçue de la responsable, avec ses propres
+  écrans, sa vue en grand et ses lectures : les lignes de l'élève lues
+  ici sont comptées par poste, et celles d'avant son arrivée comptent
+  comme lues. Ses tuiles prennent de la responsable ce qui relève de la
+  séance (restrictions, TP, fichiers, sondage, aide, diffusion). Une
+  nouvelle demande d'aide ou un nouveau message d'élève lui sont
+  signalés, comme à la responsable.
+- Message, conversation, demande traitée et écrans passent par la
+  responsable (`act`) ; un refus est dit à l'enseignant. Restrictions,
+  pédagogie, diffusion, prolongation et clôture lui sont refusées ; une
+  console jointe n'ouvre pas de séance.
+- À son retour sur le relais, et chaque fois que la responsable annonce
+  sa séance, elle s'y joint de nouveau, en disant si elle affiche les
+  écrans. Responsable déconnectée : la séance reste affichée, avec un
+  bandeau (MULTI-11). Fin annoncée : elle en sort (« La séance de M.
+  Durand est terminée »).
+- Le poste ne capture qu'une fois pour toutes les consoles : toute image
+  de l'écran du poste vu en grand va à la vue, quel que soit
+  l'identifiant qu'elle porte ; et l'image d'un poste de la séance sert
+  à sa tuile, une par seconde, puisqu'un poste regardé en grand par une
+  autre console n'envoie plus de miniatures. Sans rôle enseignant,
+  ouvrir un écran en grand est consigné (« Écran vu en grand »).
+
+**Agent** (`apps/agent/src/core.rs`, `comm.rs`, `main.rs`) : un bail de
+vue en grand par console (`focus`, par console émettrice) ; la capture
+dure tant qu'il en reste un, et ses images portent l'identifiant de l'un
+d'eux. L'indicateur nomme les consoles jointes (« Ce poste est relié à
+la séance de M. Durand, avec Mme Martin, jusqu'à 14:00. ») et s'élargit
+d'autant, jusqu'à 1100 pixels, pour ne pas couper l'heure de fin. Le
+panneau élève signe chaque ligne de son auteur et dit qui lit la
+conversation (« M. Durand et Mme Martin lisent ce que vous écrivez
+ici. ») ; un message porte le nom de qui l'a écrit.
+
+**Interface de la console** (`ui/console`) : dans la barre du haut, la
+séance d'une autre console et « Se joindre à la séance » (ou « Connexion
+à la séance… »), puis pour la console jointe « séance de M. Durand » et
+« Quitter la séance » à la place de « Prolonger » et « Clôturer » ; la
+responsable y lit « avec Mme Martin ». La console jointe ne trouve, dans
+la barre d'actions, que « Message » (rôle enseignant) et « Voir en
+grand », et sous « Plus » « Identifier les postes » ; les bandeaux des
+restrictions s'y lisent sans bouton, avec celui de la responsable
+déconnectée ; le panneau montre TP, fichiers et sondage sans les
+commandes, la diffusion sans aperçu ; la vue en grand n'a pas « Montrer
+à la classe » ; un fichier glissé sur le plan n'est pas distribué. Dans
+les conversations, une ligne d'une console jointe porte son nom, « Vous »
+pour la console elle-même.
+
+**Tests** (`cargo test`, 184, et une mesure ignorée par défaut) :
+console (une console jointe annoncée, admise, nommée aux postes, qui voit
+une restriction de la responsable, écrit sous son nom, reçoit le
+message d'un élève et le lit pour elle seule, affiche les écrans pour
+elle seule, regarde un écran en grand, se voit refuser restrictions,
+ouverture et clôture, puis quitte ; responsable déconnectée puis
+relancée, console jointe retrouvée avec sa couche « écrans », console
+jointe reconnectée au relais, sortie de la séance à la clôture ;
+technicien qui observe sans écrire, ses écrans et sa vue en grand
+consignés ; console du seul rôle établissement refusée) ; agent (consoles
+jointes et auteur des lignes et des messages) ; de bout en bout, à
+travers le relais réel et un vrai agent, une seconde console se joint à
+la séance, l'élève la voit nommée et lit sa ligne sous son nom, elle
+regarde l'écran en grand sans rien changer chez la responsable, puis
+quitte ; un technicien identifie un poste mais n'en liste pas les
+applications.
+
+**Vérifié dans l'interface réelle** (7 novembre 2026, Fedora 44, écran X
+virtuel de 1920 × 1080 avec xfwm4, deux consoles, la seconde appairée,
+et deux agents à écran factice, pilotés au clic) : bandeau « Séance de
+M. Durand en cours dans cette salle. » et « Se joindre à la séance » ;
+console jointe avec « Quitter la séance », « Message » et « Plus »
+seulement ; indicateur de l'élève et barre de la responsable qui nomment
+Mme Martin ; message de la console jointe affiché « Message de Mme
+Martin », retour « Message : envoyé à 2 postes » chez elle, « Mme
+Martin : … » dans les conversations de la responsable ; écrans affichés
+sur la console jointe seulement ; vue en grand sur la console jointe,
+puis sur les deux à la fois, la responsable gardant ses images une fois
+la vue de l'autre fermée ; responsable fermée : bandeau sur la console
+jointe, séance tenue par les postes ; responsable relancée : la console
+jointe s'y retrouve seule ; panneau élève signé et « M. Durand et Mme
+Martin lisent ce que vous écrivez ici. ». Deux défauts trouvés ainsi et
+corrigés : l'indicateur coupait l'heure de fin une fois la console
+jointe nommée ; la responsable relancée oubliait que la console jointe
+affichait les écrans, dont les miniatures restaient figées.
+
+**Limites**
+
+- Pas encore éprouvé sur deux postes ni sous Windows : les essais
+  passent par un seul poste.
+- Le relais remet les images de la vue en grand d'un poste à toutes les
+  consoles connectées, qui gardent celles dont elles ont besoin : jusqu'à
+  6,4 Mbit/s par poste regardé et par console. À mesurer en salle.
+- L'état de la séance repart en entier à chaque changement ; avec de
+  longues conversations, il grossit. À mesurer sur une séance réelle.
+- Une demande faite pendant que la responsable est déconnectée se perd
+  sans réponse ; seul le bandeau dit pourquoi.
+- Une console jointe relancée a oublié la séance : il faut s'y joindre de
+  nouveau.
+- Chaque console tient son propre journal d'audit : arrivées, départs et
+  actions des consoles jointes sont au journal de la responsable, les
+  vues en grand d'un technicien au sien.
 
 ## 7. Déploiement et relais
 
@@ -2443,7 +2642,7 @@ jour par la console 0.7 (7.5).
 et les listes communes, entre consoles ; SALLE-2 d'une console à
 l'autre. Hors de la tranche : la configuration de poste poussée aux
 agents et le changement de relais (RECONF-1 à RECONF-3, étape 13),
-plusieurs consoles sur une séance (MULTI-1 à MULTI-4, étape 9), la mise
+plusieurs consoles sur une séance (MULTI-1 à MULTI-4, tranche 9, 6.5), la mise
 à jour des consoles (étape 10). Le découpage est consigné dans les
 décisions (Architecture, SPEC.md 7.9).
 

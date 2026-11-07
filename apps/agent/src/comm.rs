@@ -27,6 +27,8 @@ struct Line {
     message: bool,
     text: String,
     file: Option<FileRef>,
+    /// Écrite par une console jointe, sous ce nom (MULTI-9).
+    author: Option<String>,
     at_ms: u64,
     /// Ligne de l'élève reçue par la console.
     sent: bool,
@@ -47,6 +49,9 @@ enum Help {
 #[ts(export)]
 pub struct CommView {
     pub teacher: String,
+    /// Autres consoles jointes à la séance : elles lisent aussi la
+    /// conversation (MULTI-9).
+    pub with: Vec<String>,
     pub in_session: bool,
     /// Messages au premier plan, du plus ancien au plus récent (MSG-2).
     pub messages: Vec<CommMessage>,
@@ -70,6 +75,9 @@ pub struct CommMessage {
     pub id: String,
     pub text: String,
     pub file: Option<FileRef>,
+    /// Qui l'a écrit, s'il ne s'agit pas de l'enseignant de la séance
+    /// (MULTI-9).
+    pub author: Option<String>,
     #[ts(type = "number")]
     pub at_ms: u64,
 }
@@ -83,6 +91,7 @@ pub struct CommLine {
     pub message: bool,
     pub text: String,
     pub file: Option<FileRef>,
+    pub author: Option<String>,
     #[ts(type = "number")]
     pub at_ms: u64,
     /// Ligne de l'élève reçue par l'enseignant.
@@ -127,6 +136,8 @@ pub struct Comm {
     out: mpsc::UnboundedSender<AgentMsg>,
     changes: mpsc::Sender<()>,
     session: Option<(SessionId, String)>,
+    /// Consoles jointes à la séance (MULTI-9).
+    with: Vec<String>,
     connected: bool,
     /// Messages déjà affichés dans cette séance : un message renvoyé ne
     /// s'affiche qu'une fois (MSG-5).
@@ -154,6 +165,7 @@ impl Comm {
             out,
             changes,
             session: None,
+            with: vec![],
             connected: false,
             seen: HashSet::new(),
             shown: vec![],
@@ -190,12 +202,18 @@ impl Comm {
     // --- Séance et connexion ---------------------------------------------
 
     /// Le poste entre dans une séance ; une autre séance repart de zéro.
+    /// Dans la même séance, seules les consoles jointes changent.
     pub fn begin(&mut self, info: &SessionInfo) {
         if self.session.as_ref().is_some_and(|s| s.0 == info.id) {
+            if self.with != info.with {
+                self.with = info.with.clone();
+                self.publish();
+            }
             return;
         }
         self.reset();
         self.session = Some((info.id.clone(), info.teacher.clone()));
+        self.with = info.with.clone();
         self.publish();
     }
 
@@ -235,7 +253,7 @@ impl Comm {
         if !self.seen.insert(info.id.clone()) {
             return;
         }
-        self.shown.push(CommMessage { id: info.id, text: info.text, file: info.file, at_ms: now });
+        self.shown.push(CommMessage { id: info.id, text: info.text, file: info.file, author: info.author, at_ms: now });
         self.publish();
     }
 
@@ -251,7 +269,7 @@ impl Comm {
     /// de l'élève qui revient est confirmée). Un nouveau message de
     /// l'enseignant est signalé discrètement (CHAT-4).
     pub fn chat(&mut self, lines: Vec<ChatLine>, now: u64) {
-        let mut fresh = false;
+        let mut fresh = None;
         for l in lines {
             match self.lines.iter_mut().find(|x| x.id == l.id) {
                 Some(x) => x.sent = true,
@@ -260,7 +278,7 @@ impl Comm {
                     // comme non lu.
                     if l.teacher && !l.message {
                         self.unread += 1;
-                        fresh = true;
+                        fresh = Some(l.author.clone().unwrap_or_else(|| self.teacher()));
                     }
                     self.lines.push(Line {
                         id: l.id,
@@ -269,6 +287,7 @@ impl Comm {
                         message: l.message,
                         text: l.text,
                         file: l.file,
+                        author: l.author,
                         at_ms: now.saturating_sub(l.age_ms),
                         sent: true,
                     });
@@ -276,8 +295,8 @@ impl Comm {
             }
         }
         self.lines.sort_by_key(|l| l.at_ms);
-        if fresh {
-            self.ui.notify(&format!("{} vous a écrit : ouvrez Surveo pour lire son message.", self.teacher()));
+        if let Some(who) = fresh {
+            self.ui.notify(&format!("{who} vous a écrit : ouvrez Surveo pour lire son message."));
         }
         self.publish();
     }
@@ -304,7 +323,7 @@ impl Comm {
         }
         self.recent.push_back(now);
         let id = random_id();
-        self.lines.push(Line { id: id.clone(), teacher: false, all: false, message: false, text: text.into(), file: None, at_ms: now, sent: false });
+        self.lines.push(Line { id: id.clone(), teacher: false, all: false, message: false, text: text.into(), file: None, author: None, at_ms: now, sent: false });
         self.chat_error = None;
         self.send(AgentMsg::Say { session: sid, id, text: text.into() });
         self.publish();
@@ -442,12 +461,23 @@ impl Comm {
     pub fn view(&self) -> CommView {
         CommView {
             teacher: self.teacher(),
+            with: self.with.clone(),
             in_session: self.session.is_some(),
             messages: self.shown.clone(),
             lines: self
                 .lines
                 .iter()
-                .map(|l| CommLine { id: l.id.clone(), teacher: l.teacher, all: l.all, message: l.message, text: l.text.clone(), file: l.file.clone(), at_ms: l.at_ms, sent: l.sent })
+                .map(|l| CommLine {
+                    id: l.id.clone(),
+                    teacher: l.teacher,
+                    all: l.all,
+                    message: l.message,
+                    text: l.text.clone(),
+                    file: l.file.clone(),
+                    author: l.author.clone(),
+                    at_ms: l.at_ms,
+                    sent: l.sent,
+                })
                 .collect(),
             unread: self.unread,
             chat_error: self.chat_error.clone(),
@@ -505,24 +535,24 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let (changes, _) = mpsc::channel(4);
         let mut c = Comm::new(ui.clone(), kind, tx, changes);
-        c.begin(&SessionInfo { id: "s1".into(), room: None, teacher: "M. Durand".into(), remaining_ms: 3_600_000, margin_ms: 600_000 });
+        c.begin(&SessionInfo { id: "s1".into(), room: None, teacher: "M. Durand".into(), remaining_ms: 3_600_000, margin_ms: 600_000, with: vec![] });
         (c, ui, rx)
     }
 
     fn line(id: &str, teacher: bool, text: &str) -> ChatLine {
-        ChatLine { id: id.into(), teacher, all: false, message: false, text: text.into(), file: None, age_ms: 0 }
+        ChatLine { id: id.into(), teacher, all: false, message: false, text: text.into(), file: None, author: None, age_ms: 0 }
     }
 
     #[test]
     fn a_message_comes_forward_once() {
         let (mut c, _, _) = rig(PosteKind::Salle);
-        let m = MessageInfo { id: "m1".into(), text: "Rangez vos affaires.".into(), file: None };
+        let m = MessageInfo { id: "m1".into(), text: "Rangez vos affaires.".into(), file: None, author: None };
         c.message(m.clone(), T0);
         c.message(m, T0);
         assert_eq!(c.view().messages.len(), 1, "renvoyé après une coupure : affiché une fois");
         c.dismiss_message("m1");
         assert!(c.view().messages.is_empty());
-        c.message(MessageInfo { id: "m1".into(), text: "x".into(), file: None }, T0);
+        c.message(MessageInfo { id: "m1".into(), text: "x".into(), file: None, author: None }, T0);
         assert!(c.view().messages.is_empty(), "déjà lu");
     }
 
@@ -564,6 +594,24 @@ mod tests {
         c.end();
         assert!(c.view().lines.is_empty() && !c.view().in_session);
         assert!(c.say("après", T0).is_err());
+    }
+
+    /// Une console jointe : l'élève sait qu'elle lit la conversation, et
+    /// qui lui a écrit (MULTI-9).
+    #[test]
+    fn the_student_knows_who_joined_and_who_wrote() {
+        let (mut c, ui, _) = rig(PosteKind::Salle);
+        let info = SessionInfo { id: "s1".into(), room: None, teacher: "M. Durand".into(), remaining_ms: 3_600_000, margin_ms: 600_000, with: vec!["Mme Martin".into()] };
+        c.say("Bonjour", T0).unwrap();
+        c.begin(&info);
+        assert_eq!((c.view().with, c.view().lines.len()), (vec!["Mme Martin".to_string()], 1), "même séance : la conversation reste");
+        let mut l = line("t1", true, "Je regarde");
+        l.author = Some("Mme Martin".into());
+        c.chat(vec![l], T0);
+        assert_eq!(c.view().lines[1].author.as_deref(), Some("Mme Martin"));
+        assert_eq!(ui.notices.lock().unwrap().as_slice(), ["Mme Martin vous a écrit : ouvrez Surveo pour lire son message."]);
+        c.message(MessageInfo { id: "m1".into(), text: "Pause".into(), file: None, author: Some("Mme Martin".into()) }, T0);
+        assert_eq!(c.view().messages[0].author.as_deref(), Some("Mme Martin"));
     }
 
     #[test]

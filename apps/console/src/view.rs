@@ -4,7 +4,7 @@
 
 use crate::library::Library;
 use crate::store::{Lists, Pos, Zone};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use surveo_protocol::{DeployMode, OpenApp, PosteKind, Right, ScreenState, ShareState, WebPolicy, WebState};
 use ts_rs::TS;
 
@@ -13,6 +13,9 @@ use ts_rs::TS;
 pub struct ConsoleView {
     /// Absent tant qu'aucun établissement n'est créé (CONF-1).
     pub setup: Option<SetupView>,
+    /// Séance d'une autre console dans la salle choisie, à laquelle cette
+    /// console peut se joindre (MULTI-6).
+    pub joinable: Option<JoinableView>,
     pub relay: RelayView,
     pub rooms: Vec<RoomSummary>,
     /// Salle choisie (SALLE-1).
@@ -43,6 +46,37 @@ pub struct ConsoleView {
     /// Journal d'audit, la plus récente d'abord, pour le rôle
     /// établissement (AUDIT-3).
     pub audit: Option<Vec<AuditView>>,
+}
+
+/// Séance d'une autre console dans la salle choisie (MULTI-6).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct JoinableView {
+    /// L'enseignant qui l'a ouverte.
+    pub teacher: String,
+    /// Cette console peut s'y joindre : rôle enseignant ou technicien, pas
+    /// de séance à elle.
+    pub can_join: bool,
+    /// Elle s'y joint, et attend l'état de la séance.
+    pub joining: bool,
+}
+
+/// Console responsable d'une séance à laquelle cette console est jointe
+/// (MULTI-2, MULTI-11).
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct LeadView {
+    /// Connectée au relais ; sinon la séance continue sur les postes, et
+    /// cette console attend son retour.
+    pub online: bool,
+}
+
+/// Console jointe à la séance (MULTI-10).
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct GuestView {
+    pub name: String,
+    pub rights: Vec<Right>,
 }
 
 /// Configuration de l'établissement (RECONF-6).
@@ -199,7 +233,7 @@ pub struct RoomView {
 }
 
 /// État d'un poste (SALLE-1).
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum StationState {
@@ -212,7 +246,7 @@ pub enum StationState {
     Elsewhere,
 }
 
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct StationView {
     pub member: String,
@@ -260,7 +294,7 @@ pub struct StationView {
 }
 
 /// Demande d'aide en attente, dans l'ordre (AIDE-2).
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct HelpView {
     pub member: String,
@@ -273,7 +307,7 @@ pub struct HelpView {
 
 /// Conversation d'un poste, ou les annonces à toute la séance (CHAT-1,
 /// CHAT-3).
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct ChatView {
     /// Aucun : les annonces à toute la séance.
@@ -283,7 +317,7 @@ pub struct ChatView {
     pub lines: Vec<ChatLineView>,
 }
 
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct ChatLineView {
     pub id: String,
@@ -292,12 +326,14 @@ pub struct ChatLineView {
     pub message: bool,
     pub text: String,
     pub file: Option<String>,
+    /// Ligne de l'enseignant écrite par une console jointe (MULTI-9).
+    pub author: Option<String>,
     #[ts(type = "number")]
     pub at_ms: u64,
 }
 
 /// Message pas encore remis à tous ses postes (MSG-5, RETOUR-2).
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct MessageView {
     pub text: String,
@@ -307,7 +343,7 @@ pub struct MessageView {
 }
 
 /// Diffusion en cours (DIFF-1, DIFF-3).
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct CastView {
     pub id: String,
@@ -326,7 +362,7 @@ pub struct CastView {
 }
 
 /// TP d'un poste (TP-8).
-#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
 #[ts(export)]
 pub struct StationTp {
     pub run: String,
@@ -345,7 +381,7 @@ pub struct StationTp {
 }
 
 /// Synthèse d'un TP en cours (TP-8).
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct TpRunView {
     pub id: String,
@@ -367,7 +403,7 @@ pub struct TpRunView {
 }
 
 /// Fichier distribué dans la séance (DISTRIB-4).
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct DistributionView {
     pub id: String,
@@ -382,7 +418,7 @@ pub struct DistributionView {
 }
 
 /// Sondage de la séance, résultats en direct (SONDAGE-3).
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct PollView {
     pub id: String,
@@ -402,14 +438,14 @@ pub struct PollView {
     pub details: Vec<PollDetail>,
 }
 
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct PollDetail {
     pub station: String,
     pub choices: Vec<u16>,
 }
 
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct SessionView {
     pub id: String,
@@ -444,10 +480,15 @@ pub struct SessionView {
     pub cast: Option<CastView>,
     /// Poste dont l'écran est vu en grand (FOCUS-1).
     pub focus: Option<String>,
+    /// Cette console est jointe à la séance d'une autre, qui en est
+    /// responsable (MULTI-2) ; aucune : elle l'a ouverte.
+    pub lead: Option<LeadView>,
+    /// Consoles jointes à la séance (MULTI-10).
+    pub guests: Vec<GuestView>,
 }
 
 /// Mode examen de la séance (EXAM-1).
-#[derive(Serialize, Clone, Debug, TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct ExamView {
     #[ts(type = "number")]

@@ -5,7 +5,12 @@ import type { CommLine } from "./CommLine";
 import type { CommMessage } from "./CommMessage";
 import type { CommShare } from "./CommShare";
 
-export type CommView = { teacher: string, in_session: boolean, 
+export type CommView = { teacher: string, 
+/**
+ * Autres consoles jointes à la séance : elles lisent aussi la
+ * conversation (MULTI-9).
+ */
+with: Array<string>, in_session: boolean, 
 /**
  * Messages au premier plan, du plus ancien au plus récent (MSG-2).
  */

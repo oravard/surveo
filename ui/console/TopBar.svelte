@@ -1,16 +1,26 @@
 <script lang="ts">
   // Barre du haut : espaces Préparer, Séance et Administrer (ESPACE-1), salle choisie
   // (SALLE-1) et conduite de la séance : ouvrir, prolonger, clôturer
-  // (SEANCE-1, SEANCE-3, SEANCE-5).
+  // (SEANCE-1, SEANCE-3, SEANCE-5). La séance d'une autre console dans la
+  // salle se rejoint d'ici (MULTI-6) ; la responsable nomme les consoles
+  // jointes (MULTI-10).
   import Icon from '$shared/Icon.svelte';
   import { hhmm, duration } from '$shared/time';
-  import { ui, call, toast, hasRight, type DialogKind } from './store.svelte';
+  import { ui, call, toast, hasRight, guest, type DialogKind } from './store.svelte';
 
   let { show }: { show: (d: DialogKind) => void } = $props();
 
   const view = $derived(ui.view!);
   const session = $derived(view.session);
   const overdue = $derived(session !== null && ui.now >= session.end_ms);
+  const joinable = $derived(view.joinable);
+  // Une console jointe ne se nomme pas elle-même.
+  const guests = $derived(
+    session?.guests
+      .map((g) => g.name)
+      .filter((n) => !guest() || n !== view.setup?.teacher)
+      .join(', ') ?? '',
+  );
   // Administrer n'apparaît qu'avec le rôle technicien ou établissement
   // (ESPACE-3).
   const admin = $derived(view.setup?.rights.some((r) => r === 'technician' || r === 'establishment') ?? false);
@@ -70,8 +80,24 @@
       {:else}
         <span class="note">reste {duration(session.end_ms - ui.now)}</span>
       {/if}
-      <button class="btn" onclick={extend} title="Repousser l'heure de fin de 15 minutes"><Icon name="clock" />Prolonger</button>
-      <button class="btn danger" onclick={() => show('close')}><Icon name="x" />Clôturer</button>
+      {#if guest()}
+        <span class="note">séance de <b>{session.teacher}</b>{guests ? `, avec ${guests}` : ''}</span>
+        <button class="btn" onclick={() => call('leave_session')} title="Ne plus suivre cette séance ; rien ne change sur les postes"><Icon name="back" />Quitter la séance</button>
+      {:else}
+        {#if guests}<span class="note" title="Consoles jointes à la séance">avec <b>{guests}</b></span>{/if}
+        <button class="btn" onclick={extend} title="Repousser l'heure de fin de 15 minutes"><Icon name="clock" />Prolonger</button>
+        <button class="btn danger" onclick={() => show('close')}><Icon name="x" />Clôturer</button>
+      {/if}
+    {:else if joinable}
+      <span class="live other" aria-hidden="true"></span>
+      <span>Séance de <b>{joinable.teacher}</b> en cours dans cette salle.</span>
+      {#if joinable.joining}
+        <span class="note">Connexion à la séance…</span>
+      {:else if joinable.can_join}
+        <button class="btn primary" onclick={() => call('join_session')} title="Observer cette séance et, avec le rôle enseignant, écrire aux élèves"><Icon name="room" />Se joindre à la séance</button>
+      {:else if hasRight('teacher') || hasRight('technician')}
+        <span class="note">Sa console n'est pas connectée.</span>
+      {/if}
     {:else}
       <span class="note">Aucune séance ouverte</span>
       <button class="btn primary" onclick={() => show('open')} disabled={!view.room}><Icon name="clock" />Ouvrir une séance</button>
@@ -103,6 +129,7 @@
   }
   .seance { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; padding-left: 12px; border-left: 1px solid var(--line); }
   .live { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+  .live.other { background: var(--muted); }
   .late { color: var(--late); font-weight: 700; }
   .spacer { flex: 1; }
   .who { font-size: 13px; color: var(--muted); }

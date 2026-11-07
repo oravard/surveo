@@ -3,15 +3,23 @@
   // demandes d'aide dans leur ordre (AIDE-2, AIDE-3), diffusion en cours
   // avec son aperçu et la zone diffusée (DIFF-1, SPEC.md 4.9), messages
   // pas encore remis (MSG-5, RETOUR-2), conversations (CHAT-1, CHAT-3).
+  // Une console jointe y lit tout ; elle écrit et traite les demandes avec
+  // le rôle enseignant, la diffusion reste à la responsable (MULTI-8). Une
+  // ligne écrite par une console jointe porte son nom (MULTI-9).
   import Icon from '$shared/Icon.svelte';
   import { hhmm, duration } from '$shared/time';
   import type { Zone } from '$shared/bindings/Zone';
-  import { ui, call, castSrc, openConv } from './store.svelte';
+  import { ui, call, castSrc, openConv, guest, canTalk } from './store.svelte';
 
   const session = $derived(ui.view!.session!);
   const stations = $derived(ui.view!.room?.stations ?? []);
   const cast = $derived(session.cast);
   const unread = $derived(session.chats.reduce((n, c) => n + c.unread, 0));
+  const lead = $derived(!guest());
+  const talk = $derived(canTalk());
+  const me = $derived(ui.view!.setup?.teacher ?? '');
+  /** Qui a écrit une ligne de l'enseignant, vu de cette console. */
+  const author = (a: string | null) => (a === null ? (lead ? 'Vous' : session.teacher) : a === me && !lead ? 'Vous' : a);
 
   // Une nouvelle séance ne garde pas la conversation ouverte de la
   // précédente.
@@ -107,8 +115,10 @@
         <li>
           <span class="ord mono">{i + 1}</span>
           <span class="who"><b>{h.station}</b><small>depuis {duration(ui.now - h.at_ms)}{h.online ? '' : ' · déconnecté'}</small></span>
-          <button type="button" class="btn ghost" title="Écrire à ce poste" onclick={() => openConv(h.member)}><Icon name="msg" size={15} /><span class="sr">Écrire</span></button>
-          <button type="button" class="btn" onclick={() => call('help_done', { member: h.member })}>Traité</button>
+          {#if talk}
+            <button type="button" class="btn ghost" title="Écrire à ce poste" onclick={() => openConv(h.member)}><Icon name="msg" size={15} /><span class="sr">Écrire</span></button>
+            <button type="button" class="btn" onclick={() => call('help_done', { member: h.member })}>Traité</button>
+          {/if}
         </li>
       {/each}
     </ol>
@@ -119,24 +129,28 @@
 {#if cast}
   <section class="psec">
     <h3><Icon name="cast" size={15} />Diffusion<span class="count mono">{cast.receiving}/{cast.targets}</span></h3>
-    <p class="note">{cast.source === null ? 'Votre écran' : `L'écran du ${cast.source_name}`}{cast.source === null && cast.zone ? ' (une zone)' : ''} · depuis {hhmm(cast.at_ms)}</p>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="frame" class:draw={cast.source === null} bind:this={frame} onpointerdown={down} onpointermove={move} onpointerup={up}>
-      {#if ui.castFrame > 0}
-        <img src={castSrc(ui.castFrame)} alt="Ce que voient les élèves" draggable="false" />
-      {:else}
-        <span class="note wait">{cast.source !== null ? shareText[cast.share.t] ?? 'Image en attente…' : "Image en attente : le système peut vous demander l'accord pour partager l'écran."}</span>
-      {/if}
-      {#if rect}<span class="zone" style:left={`${rect.l * 100}%`} style:top={`${rect.t * 100}%`} style:width={`${rect.w * 100}%`} style:height={`${rect.h * 100}%`}></span>{/if}
-    </div>
+    <p class="note">{cast.source === null ? (lead ? 'Votre écran' : `L'écran de ${session.teacher}`) : `L'écran du ${cast.source_name}`}{cast.source === null && cast.zone ? ' (une zone)' : ''} · depuis {hhmm(cast.at_ms)}</p>
+    {#if lead}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="frame" class:draw={cast.source === null} bind:this={frame} onpointerdown={down} onpointermove={move} onpointerup={up}>
+        {#if ui.castFrame > 0}
+          <img src={castSrc(ui.castFrame)} alt="Ce que voient les élèves" draggable="false" />
+        {:else}
+          <span class="note wait">{cast.source !== null ? shareText[cast.share.t] ?? 'Image en attente…' : "Image en attente : le système peut vous demander l'accord pour partager l'écran."}</span>
+        {/if}
+        {#if rect}<span class="zone" style:left={`${rect.l * 100}%`} style:top={`${rect.t * 100}%`} style:width={`${rect.w * 100}%`} style:height={`${rect.h * 100}%`}></span>{/if}
+      </div>
+    {/if}
     {#if cast.share.t === 'unavailable'}<p class="warn">{cast.share.reason}</p>{/if}
-    {#if cast.source === null}
+    {#if lead && cast.source === null}
       <p class="note">Tracez un rectangle sur l'aperçu pour ne diffuser qu'une partie de l'écran.</p>
     {/if}
-    <div class="tools">
-      {#if cast.source === null && cast.zone}<button type="button" class="btn" onclick={() => call('set_cast_zone', { zone: null })}>Tout l'écran</button>{/if}
-      <button type="button" class="btn" onclick={() => call('stop_cast')}><Icon name="x" size={14} />Arrêter</button>
-    </div>
+    {#if lead}
+      <div class="tools">
+        {#if cast.source === null && cast.zone}<button type="button" class="btn" onclick={() => call('set_cast_zone', { zone: null })}>Tout l'écran</button>{/if}
+        <button type="button" class="btn" onclick={() => call('stop_cast')}><Icon name="x" size={14} />Arrêter</button>
+      </div>
+    {/if}
   </section>
 {/if}
 
@@ -162,29 +176,36 @@
           {#if l.message}<span class="tag">Message</span>{/if}{#if l.all && conv !== '*'}<span class="tag">À toute la séance</span>{/if}
           {l.text}
           {#if l.file}<span class="fileref"><Icon name="file" size={12} />{l.file}</span>{/if}
-          <small>{l.teacher ? 'Vous' : convName} · {hhmm(l.at_ms)}</small>
+          <small>{l.teacher ? author(l.author) : convName} · {hhmm(l.at_ms)}</small>
         </div>
       {:else}
         <p class="note">Pas encore de message.</p>
       {/each}
     </div>
-    <form class="inrow" onsubmit={send}>
-      <input bind:value={text} maxlength="500" autocomplete="off" aria-label="Votre message"
-        placeholder={conv === '*' ? 'Annonce à toute la séance…' : `Écrire au ${convName}…`} />
-      <button class="btn primary" disabled={!text.trim()}>Envoyer</button>
-    </form>
-    {#if conv === '*'}<p class="note">L'annonce entre dans la conversation de chaque poste, sans s'imposer à l'écran.</p>{/if}
+    {#if talk}
+      <form class="inrow" onsubmit={send}>
+        <input bind:value={text} maxlength="500" autocomplete="off" aria-label="Votre message"
+          placeholder={conv === '*' ? 'Annonce à toute la séance…' : `Écrire au ${convName}…`} />
+        <button class="btn primary" disabled={!text.trim()}>Envoyer</button>
+      </form>
+      {#if conv === '*'}<p class="note">L'annonce entre dans la conversation de chaque poste, sans s'imposer à l'écran.</p>{/if}
+    {/if}
   {:else}
     {#each session.chats as c (c.member ?? '*')}
       {@const last = c.lines[c.lines.length - 1]}
       <button type="button" class="conv" onclick={() => openConv(c.member ?? '*')}>
         {#if c.unread}<span class="unr" aria-label="non lu"></span>{/if}
-        <span class="grow"><b>{c.station}</b><span class="prev">{last.teacher ? 'Vous : ' : ''}{last.text}</span></span>
+        <span class="grow"><b>{c.station}</b><span class="prev">{last.teacher ? `${author(last.author)} : ` : ''}{last.text}</span></span>
         <small class="mono">{hhmm(last.at_ms)}</small>
       </button>
     {/each}
-    <button type="button" class="btn ghost" onclick={() => openConv('*')}><Icon name="msg" size={15} />Écrire à toute la séance</button>
-    <p class="note">Chaque poste a une conversation privée avec vous ; les élèves ne peuvent pas s'écrire entre eux. Pour écrire à un poste, ouvrez le menu de sa tuile.</p>
+    {#if talk}
+      <button type="button" class="btn ghost" onclick={() => openConv('*')}><Icon name="msg" size={15} />Écrire à toute la séance</button>
+      <p class="note">
+        {#if lead}Chaque poste a une conversation privée avec vous{session.guests.length ? ' et les consoles jointes' : ''}{:else}Chaque poste a une conversation privée avec {session.teacher} et les consoles jointes ; l'élève voit qui lui écrit{/if} ;
+        les élèves ne peuvent pas s'écrire entre eux. Pour écrire à un poste, ouvrez le menu de sa tuile.
+      </p>
+    {/if}
   {/if}
 </section>
 

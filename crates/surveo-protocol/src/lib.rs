@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 /// version plus ancienne, à partir de [`MIN_UPDATABLE_PROTOCOL`], est
 /// accepté pour sa seule mise à jour ; tout autre écart est refusé avec un
 /// motif explicite.
-pub const PROTOCOL_VERSION: u16 = 8;
+pub const PROTOCOL_VERSION: u16 = 9;
 
 /// Plus ancienne version du protocole qu'une console sait mettre à jour :
 /// la première dont l'agent sait recevoir une mise à jour.
@@ -212,6 +212,10 @@ pub struct SessionInfo {
     /// Marge après l'heure de fin, au-delà de laquelle la séance se
     /// termine d'elle-même (SEANCE-6).
     pub margin_ms: u64,
+    /// Noms des autres consoles jointes à la séance, que l'indicateur
+    /// nomme aussi (SPEC.md, MULTI-9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<String>,
 }
 
 /// Filtrage web d'un poste (SPEC.md, WEB-1).
@@ -397,6 +401,10 @@ pub struct MessageInfo {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileRef>,
+    /// Écrit par une console jointe, sous ce nom ; sinon par l'enseignant
+    /// de la séance (MULTI-9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 /// Ligne de la conversation d'un poste avec l'enseignant (CHAT-1).
@@ -415,6 +423,10 @@ pub struct ChatLine {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileRef>,
+    /// Ligne de l'enseignant écrite par une console jointe, sous ce nom
+    /// (MULTI-9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
     /// Ancienneté de la ligne : le poste en tire l'heure affichée sur sa
     /// propre horloge, comme pour la séance.
     pub age_ms: u64,
@@ -513,10 +525,11 @@ pub enum Command {
     /// Vue en grand de l'écran du poste sur la console, ou aucune
     /// (FOCUS-1). Le poste capture son écran comme pour une diffusion et
     /// envoie des trames [`BinKind::Cast`] qui portent cet identifiant ;
-    /// rien ne s'affiche chez l'élève (FOCUS-5). C'est un bail : la
-    /// console la renvoie toutes les [`FOCUS_RENEW_MS`], et le poste
-    /// revient aux miniatures sans nouvelle pendant [`FOCUS_LEASE_MS`]
-    /// (IMPL.md, 4.2).
+    /// rien ne s'affiche chez l'élève (FOCUS-5). C'est un bail de la
+    /// console émettrice : elle le renvoie toutes les [`FOCUS_RENEW_MS`],
+    /// et le poste l'abandonne sans nouvelle pendant [`FOCUS_LEASE_MS`]
+    /// (IMPL.md, 4.2). Chaque console a le sien (MULTI-7) : le poste
+    /// capture tant qu'il en reste un.
     Focus { session: SessionId, focus: Option<String> },
     /// Mise à jour à installer hors séance (MAJ-1 à MAJ-4) : le poste
     /// vérifie la signature, tire le fichier, et l'installe quand il n'est
@@ -526,12 +539,14 @@ pub enum Command {
 }
 
 impl Command {
-    /// Rôle qu'une console doit détenir pour que le poste exécute cette
-    /// commande (CONF-3).
-    pub fn right(&self) -> Right {
+    /// Rôles dont la console doit détenir l'un pour que le poste exécute
+    /// cette commande (CONF-3). Le technicien voit les écrans et identifie
+    /// les postes (MULTI-8, SALLE-4).
+    pub fn rights(&self) -> &'static [Right] {
         match self {
-            Command::Update { .. } => Right::Technician,
-            _ => Right::Teacher,
+            Command::Update { .. } => &[Right::Technician],
+            Command::Focus { .. } | Command::Identify { .. } => &[Right::Teacher, Right::Technician],
+            _ => &[Right::Teacher],
         }
     }
 }
@@ -605,6 +620,76 @@ impl ConfigEdit {
     }
 }
 
+/// Action qu'une console jointe à une séance demande à la console
+/// responsable (SPEC.md, MULTI-8), qui la fait en son nom.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum SessionAction {
+    /// La console jointe affiche, ou masque, les écrans (MULTI-7) : les
+    /// postes envoient leurs miniatures tant qu'une console les affiche.
+    Screens { on: bool },
+    /// Message aux postes visés, à toute la séance sans poste (MSG-1).
+    Message { members: Vec<MemberId>, text: String },
+    /// Ligne écrite à un poste, ou annonce à toute la séance (CHAT-1,
+    /// CHAT-3).
+    Chat { member: Option<MemberId>, text: String },
+    /// Demande d'aide du poste traitée (AIDE-3).
+    HelpDone { member: MemberId },
+}
+
+impl SessionAction {
+    /// Rôles dont la console jointe doit détenir l'un (MULTI-8).
+    pub fn rights(&self) -> &'static [Right] {
+        match self {
+            SessionAction::Screens { .. } => &[Right::Teacher, Right::Technician],
+            _ => &[Right::Teacher],
+        }
+    }
+}
+
+/// Entre consoles, à propos d'une séance (SPEC.md, 6.6 ; IMPL.md, 6.5).
+/// Le relais les remet sans les lire, en y joignant le nom et les rôles
+/// de la console émettrice.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum PeerMsg {
+    /// La console responsable annonce sa séance à toutes les consoles : à
+    /// son ouverture, à l'arrivée d'une console, et à sa fin (`open`
+    /// faux).
+    Session { session: SessionId, room: RoomId, teacher: String, open: bool },
+    /// Se joindre à la séance (MULTI-6), ou s'y retrouver après une
+    /// déconnexion de l'une ou l'autre console, en disant si elle affiche
+    /// les écrans (MULTI-7).
+    Join {
+        session: SessionId,
+        #[serde(default)]
+        screens: bool,
+    },
+    Leave { session: SessionId },
+    /// La console responsable refuse la console qui se joint.
+    Refused { session: SessionId, reason: String },
+    /// État de la séance pour les consoles jointes, en JSON propre à la
+    /// console, à chaque changement (MULTI-7).
+    State { session: SessionId, state: String },
+    /// Action demandée par une console jointe (MULTI-8).
+    Act { session: SessionId, id: u64, action: SessionAction },
+    /// Réponse de la console responsable à l'action `id` : faite, ou
+    /// refusée avec le motif.
+    Done {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Retour poste par poste d'une action faite pour la console jointe
+    /// (RETOUR-1) : « Message : envoyé à 23 postes ».
+    Notice {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        warning: bool,
+    },
+}
+
 /// Une console connectée au relais, d'après son certificat (PAIR-11).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct ConsolePresence {
@@ -643,6 +728,8 @@ pub enum FromConsole {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Message à la console `to`, ou à toutes les autres (MULTI-1).
+    Peer { to: Option<MemberId>, msg: PeerMsg },
 }
 
 /// Relais → agent.
@@ -770,6 +857,9 @@ pub enum ToConsole {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Message de la console `from`, avec son nom et ses rôles lus dans
+    /// son certificat.
+    Peer { from: MemberId, name: String, rights: Vec<Right>, msg: PeerMsg },
 }
 
 /// Nature d'une trame binaire.
@@ -994,12 +1084,12 @@ mod tests {
         assert_eq!(serde_json::to_string(&up).unwrap(), r#"{"t":"updating","version":"0.5.1","state":{"t":"failed","reason":"abîmée"}}"#);
         let fetch = AgentMsg::Fetch { file: "maj-1".into(), offset: 0, len: 9 };
         assert_eq!(serde_json::to_string(&fetch).unwrap(), r#"{"t":"fetch","file":"maj-1","offset":0,"len":9}"#);
-        assert_eq!(cmd_right(&cmd), Right::Technician);
+        assert_eq!(cmd_rights(&cmd), &[Right::Technician]);
     }
 
-    fn cmd_right(m: &ToAgent) -> Right {
+    fn cmd_rights(m: &ToAgent) -> &'static [Right] {
         let ToAgent::Command { cmd, .. } = m;
-        cmd.right()
+        cmd.rights()
     }
 
     #[test]

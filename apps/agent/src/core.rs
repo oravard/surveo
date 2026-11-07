@@ -21,6 +21,7 @@ use crate::setup;
 use crate::update::{Ready, Updater};
 use anyhow::{anyhow, Result};
 use futures_util::{SinkExt, StreamExt};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -47,6 +48,8 @@ const CHECK_PERIOD: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SessionView {
     pub teacher: String,
+    /// Autres consoles jointes à la séance (MULTI-9).
+    pub with: Vec<String>,
     /// Heure de fin prévue, sur l'horloge du poste (ms depuis 1970).
     pub ends_at_ms: u64,
 }
@@ -235,9 +238,9 @@ struct Agent {
     session: Option<Active>,
     /// L'enseignant affiche les écrans (AFF-4).
     screens: bool,
-    /// Vue en grand demandée par la console (FOCUS-1), et la fin de son
-    /// bail.
-    focus: Option<(String, Instant)>,
+    /// Vues en grand demandées par les consoles (FOCUS-1, MULTI-7) :
+    /// console → identifiant de la vue et fin de son bail.
+    focus: BTreeMap<MemberId, (String, Instant)>,
     capture: Option<(Capturing, Capture)>,
     /// Numéro de la capture en cours, pour écarter les images d'une
     /// capture déjà arrêtée.
@@ -314,7 +317,7 @@ pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Futu
             ui,
             session: None,
             screens: false,
-            focus: None,
+            focus: BTreeMap::new(),
             capture: None,
             generation: 0,
             screen: ScreenState::Off,
@@ -369,7 +372,7 @@ impl Agent {
                     self.peda.lock().unwrap().set_connected(false, now_ms());
                     self.comm.lock().unwrap().set_connected(false);
                     // La console renvoie la vue en grand au retour du poste.
-                    self.focus = None;
+                    self.focus.clear();
                     self.stop_capture();
                     self.failed = None;
                 }
@@ -493,12 +496,12 @@ impl Agent {
                         }
                         _ => continue,
                     };
-                    let Ok(ToAgent::Command { id, cmd, rights, .. }) = serde_json::from_str::<ToAgent>(t.as_str()) else {
+                    let Ok(ToAgent::Command { from, id, cmd, rights }) = serde_json::from_str::<ToAgent>(t.as_str()) else {
                         log::debug!("message illisible : {t}");
                         continue;
                     };
                     let before = self.status();
-                    match self.handle(id, cmd, &rights) {
+                    match self.handle(&from, id, cmd, &rights) {
                         Reply::Msg(m) => send(&mut sink, &m).await?,
                         Reply::Chunk(c) => sink.send(WsMessage::Binary(encode_agent_frame(BinKind::Chunk, &c).into())).await?,
                     }
@@ -523,9 +526,10 @@ impl Agent {
                     self.leave_session();
                     send(&mut sink, &self.status()).await?;
                 }
-                // Bail échu : la console ne regarde plus l'écran en grand.
-                _ = sleep_until(self.focus.as_ref().map(|f| f.1)) => {
-                    self.focus = None;
+                // Bail échu : une console ne regarde plus l'écran en grand.
+                _ = sleep_until(self.focus.values().map(|f| f.1).min()) => {
+                    let now = Instant::now();
+                    self.focus.retain(|_, f| f.1 > now);
                     self.sync_capture();
                     send(&mut sink, &self.status()).await?;
                 }
@@ -562,13 +566,18 @@ impl Agent {
         self.session.as_ref().is_some_and(|s| s.info.id == session)
     }
 
-    /// Exécute une commande, si la console détient le rôle qu'elle demande
-    /// (CONF-3) ; rend la réponse, en général l'acquittement (RETOUR-1).
-    fn handle(&mut self, id: u64, cmd: Command, rights: &[Right]) -> Reply {
-        let needed = cmd.right();
-        if !rights.contains(&needed) {
-            log::warn!("commande refusée : la console n'a pas le rôle {}", needed.label());
-            return Reply::Msg(AgentMsg::Ack { id, ok: false, detail: Some(format!("la console n'a pas le rôle {}", needed.label())) });
+    /// Exécute une commande de la console `from`, si elle détient l'un des
+    /// rôles qu'elle demande (CONF-3) ; rend la réponse, en général
+    /// l'acquittement (RETOUR-1).
+    fn handle(&mut self, from: &str, id: u64, cmd: Command, rights: &[Right]) -> Reply {
+        let needed = cmd.rights();
+        if !needed.iter().any(|r| rights.contains(r)) {
+            let label = needed[0].label();
+            log::warn!("commande refusée : la console n'a pas le rôle {label}");
+            return Reply::Msg(AgentMsg::Ack { id, ok: false, detail: Some(format!("la console n'a pas le rôle {label}")) });
+        }
+        if let Command::Focus { session, focus } = cmd {
+            return Reply::Msg(self.focus(from, id, &session, focus));
         }
         let (ok, detail) = match cmd {
             Command::ListApps => return Reply::Msg(AgentMsg::Apps { id, apps: self.restrictor.lock().unwrap().list_apps() }),
@@ -655,20 +664,13 @@ impl Agent {
                 self.comm.lock().unwrap().cast(cast);
                 (true, None)
             }
-            // Rien ne s'affiche chez l'élève (FOCUS-5) ; la capture suit
-            // après la commande (`sync_capture`).
-            Command::Focus { session, focus } if self.in_session(&session) => {
-                self.focus = focus.map(|id| (id, Instant::now() + Duration::from_millis(FOCUS_LEASE_MS)));
-                (true, None)
-            }
             Command::Tp { .. }
             | Command::Files { .. }
             | Command::Poll { .. }
             | Command::Message { .. }
             | Command::Chat { .. }
             | Command::Help { .. }
-            | Command::Cast { .. }
-            | Command::Focus { .. } => {
+            | Command::Cast { .. } => {
                 (false, Some("hors séance".into()))
             }
             Command::Update { update } => match self.updater.lock().unwrap().offer(update, now_ms()) {
@@ -680,8 +682,26 @@ impl Agent {
                 self.peda.lock().unwrap().receipt(&rendu, error, now_ms());
                 (true, None)
             }
-            Command::ListApps | Command::Fetch { .. } => unreachable!("traitée par handle"),
+            Command::ListApps | Command::Fetch { .. } | Command::Focus { .. } => unreachable!("traitée par handle"),
         }
+    }
+
+    /// Vue en grand de la console `from`, ou sa fin : chaque console a son
+    /// bail (MULTI-7). Rien ne s'affiche chez l'élève (FOCUS-5) ; la
+    /// capture suit après la commande (`sync_capture`).
+    fn focus(&mut self, from: &str, id: u64, session: &str, focus: Option<String>) -> AgentMsg {
+        if !self.in_session(session) {
+            return AgentMsg::Ack { id, ok: false, detail: Some("hors séance".into()) };
+        }
+        match focus {
+            Some(f) => {
+                self.focus.insert(from.to_string(), (f, Instant::now() + Duration::from_millis(FOCUS_LEASE_MS)));
+            }
+            None => {
+                self.focus.remove(from);
+            }
+        }
+        AgentMsg::Ack { id, ok: true, detail: None }
     }
 
     /// Version prête à installer, si le poste n'est dans aucune séance
@@ -713,9 +733,12 @@ impl Agent {
             self.leave_session();
         }
         let remaining = Duration::from_millis(info.remaining_ms);
-        let view = SessionView { teacher: info.teacher.clone(), ends_at_ms: now_ms() + info.remaining_ms };
+        let view = SessionView { teacher: info.teacher.clone(), with: info.with.clone(), ends_at_ms: now_ms() + info.remaining_ms };
         let deadline = Instant::now() + remaining + Duration::from_millis(info.margin_ms);
-        let changed = self.session.as_ref().is_none_or(|s| s.view.teacher != view.teacher || s.view.ends_at_ms.abs_diff(view.ends_at_ms) > 30_000);
+        let changed = self
+            .session
+            .as_ref()
+            .is_none_or(|s| s.view.teacher != view.teacher || s.view.with != view.with || s.view.ends_at_ms.abs_diff(view.ends_at_ms) > 30_000);
         if self.session.is_none() {
             log::info!("séance {} rejointe, fin prévue dans {} min", info.id, remaining.as_secs() / 60);
         }
@@ -744,7 +767,7 @@ impl Agent {
             log::info!("séance {} quittée : poste dans son état d'origine", s.info.id);
         }
         self.screens = false;
-        self.focus = None;
+        self.focus.clear();
         self.stop_capture();
         self.ui.session(None);
     }
@@ -758,7 +781,7 @@ impl Agent {
             None
         } else if let Some(id) = self.comm.lock().unwrap().wanted_share() {
             Some(Capturing::Share(id))
-        } else if let Some((id, _)) = &self.focus {
+        } else if let Some((id, _)) = self.focus.values().next() {
             Some(Capturing::Focus(id.clone()))
         } else if self.screens {
             Some(Capturing::Thumbs)

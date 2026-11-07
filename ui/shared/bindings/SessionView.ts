@@ -3,7 +3,9 @@ import type { CastView } from "./CastView";
 import type { ChatView } from "./ChatView";
 import type { DistributionView } from "./DistributionView";
 import type { ExamView } from "./ExamView";
+import type { GuestView } from "./GuestView";
 import type { HelpView } from "./HelpView";
+import type { LeadView } from "./LeadView";
 import type { MessageView } from "./MessageView";
 import type { PollView } from "./PollView";
 import type { TpRunView } from "./TpRunView";
@@ -37,4 +39,13 @@ chats: Array<ChatView>, messages: Array<MessageView>, cast: CastView | null,
 /**
  * Poste dont l'écran est vu en grand (FOCUS-1).
  */
-focus: string | null, };
+focus: string | null, 
+/**
+ * Cette console est jointe à la séance d'une autre, qui en est
+ * responsable (MULTI-2) ; aucune : elle l'a ouverte.
+ */
+lead: LeadView | null, 
+/**
+ * Consoles jointes à la séance (MULTI-10).
+ */
+guests: Array<GuestView>, };

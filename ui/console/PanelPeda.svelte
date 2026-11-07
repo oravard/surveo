@@ -2,14 +2,15 @@
   // Activités pédagogiques de la séance dans le panneau (SPEC.md,
   // PANNEAU-1) : synthèse de chaque TP (TP-8), fichiers distribués et leur
   // réception (DISTRIB-4), sondage et ses résultats en direct (SONDAGE-3 à
-  // SONDAGE-5).
+  // SONDAGE-5). Une console jointe les suit sans les mener (MULTI-2).
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
-  import { ui, call, selection } from './store.svelte';
+  import { ui, call, selection, guest } from './store.svelte';
 
   const session = $derived(ui.view!.session!);
   const stations = $derived(ui.view!.room?.stations ?? []);
   let details = $state(false);
+  const lead = $derived(!guest());
 
   function selectLate(run: string) {
     selection.clear();
@@ -45,8 +46,10 @@
     </ul>
     <div class="tools">
       {#if t.late}<button type="button" class="btn" onclick={() => selectLate(t.id)}>Sélectionner les postes en retard</button>{/if}
-      <button type="button" class="btn" onclick={() => call('open_rendus', { member: null })}><Icon name="folder" size={15} />Rendus</button>
-      <button type="button" class="btn ghost" onclick={() => stop(t.id)}>Arrêter le TP</button>
+      {#if lead}
+        <button type="button" class="btn" onclick={() => call('open_rendus', { member: null })}><Icon name="folder" size={15} />Rendus</button>
+        <button type="button" class="btn ghost" onclick={() => stop(t.id)}>Arrêter le TP</button>
+      {/if}
     </div>
   </section>
 {/each}
@@ -87,11 +90,13 @@
         </ul>
       {/if}
     {/if}
-    <div class="tools">
-      {#if poll.open}<button type="button" class="btn" onclick={() => call('close_poll')}>Clore le sondage</button>{/if}
-      <button type="button" class="btn" aria-pressed={poll.shown} onclick={() => call('show_poll', { shown: !poll.shown })}>{poll.shown ? 'Résultats montrés' : 'Montrer aux élèves'}</button>
-      {#if !poll.open}<button type="button" class="btn ghost" onclick={() => call('clear_poll')}>Retirer</button>{/if}
-    </div>
+    {#if lead}
+      <div class="tools">
+        {#if poll.open}<button type="button" class="btn" onclick={() => call('close_poll')}>Clore le sondage</button>{/if}
+        <button type="button" class="btn" aria-pressed={poll.shown} onclick={() => call('show_poll', { shown: !poll.shown })}>{poll.shown ? 'Résultats montrés' : 'Montrer aux élèves'}</button>
+        {#if !poll.open}<button type="button" class="btn ghost" onclick={() => call('clear_poll')}>Retirer</button>{/if}
+      </div>
+    {/if}
     {#if poll.shown}<p class="note">Les élèves voient les résultats de la classe, sans aucun nom.</p>{/if}
   </section>
 {/if}

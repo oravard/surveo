@@ -943,7 +943,7 @@ mod tests {
     }
 
     fn session(id: &str) -> SessionInfo {
-        SessionInfo { id: id.into(), room: None, teacher: "M. Durand".into(), remaining_ms: 60 * 60_000, margin_ms: 10 * 60_000 }
+        SessionInfo { id: id.into(), room: None, teacher: "M. Durand".into(), remaining_ms: 60 * 60_000, margin_ms: 10 * 60_000, with: vec![] }
     }
 
     fn offer(id: &str, name: &str, data: &[u8]) -> FileOffer {

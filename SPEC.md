@@ -106,6 +106,8 @@ Le type d'un poste (de salle ou personnel) est choisi à l'installation.
 
   > Ce poste est relié à la séance de {enseignant} jusqu'à {heure de fin}.
 
+  Il nomme aussi les autres consoles jointes à la séance (MULTI-9).
+
 - **REJ-5** — Une séance à distance ne peut être ouverte que si le
   relais est joignable depuis Internet. Sinon, la console affiche :
 
@@ -1252,6 +1254,45 @@ nécessaire.
   en conduit une : « Une séance est déjà ouverte dans cette salle par une
   autre console. » Elle ne touche ni aux postes, ni aux rendus, ni aux
   messages d'une séance qu'elle n'a pas ouverte.
+- **MULTI-6** — Se joindre est un geste explicite. Quand la salle
+  choisie a une séance ouverte par une autre console, la console le dit
+  (« Séance de M. Durand en cours dans cette salle. ») et propose « Se
+  joindre à la séance » à une console du rôle enseignant ou technicien.
+  « Quitter la séance » l'en retire. Une console qui conduit sa propre
+  séance ne se joint pas à une autre, et une console jointe n'ouvre pas
+  de séance tant qu'elle n'a pas quitté celle-ci.
+- **MULTI-7** — Une console jointe voit la séance comme la responsable,
+  mise à jour en continu : les postes et leur état, les restrictions, les
+  TP, les fichiers, le sondage, la file d'aide, les conversations et la
+  diffusion en cours. Elle affiche ou masque les écrans pour elle seule
+  (AFF-4) et ouvre l'écran d'un poste en grand (FOCUS-1), sans rien
+  changer chez la responsable.
+- **MULTI-8** — Une console jointe du rôle enseignant envoie des
+  messages, écrit dans les conversations et marque une demande d'aide
+  comme traitée. Du rôle technicien, elle observe ; ses outils techniques
+  viendront avec eux (ROLE-4). Restrictions, pédagogie, diffusion,
+  prolongation et clôture restent à la responsable (MULTI-2) : la console
+  jointe ne les affiche pas (ROLE-3).
+- **MULTI-9** — L'élève sait qui suit la séance. L'indicateur nomme les
+  consoles jointes :
+
+  > Ce poste est relié à la séance de {enseignant}, avec {consoles
+  > jointes}, jusqu'à {heure de fin}.
+
+  La conversation dit qui la lit (« M. Durand et Mme Martin lisent ce
+  que vous écrivez ici. ») ; chaque message et chaque ligne de
+  conversation porte le nom de qui l'a écrit.
+- **MULTI-10** — La console responsable nomme les consoles jointes dans
+  la barre de la séance et signale leurs arrivées et départs (« La
+  console de Mme Martin s'est jointe à la séance »). Le journal d'audit consigne chaque
+  arrivée et chaque départ, et les actions d'une console jointe qui n'a
+  pas le rôle enseignant (MULTI-4).
+- **MULTI-11** — Si la console responsable se déconnecte, la séance
+  continue sur les postes (RESTR-2) ; les consoles jointes le disent
+  (« La console de M. Durand n'est plus connectée : la séance continue
+  sur les postes. ») et se rejoignent d'elles-mêmes à son retour. À la
+  clôture, elles sortent de la séance : « La séance de M. Durand est
+  terminée. »
 
 ### 6.7 Journal d'audit
 
@@ -1285,6 +1326,15 @@ nécessaire.
    poste) apparaît au journal d'audit avec son auteur et son horodatage.
 7. Deux consoles sont jointes à une même séance ; seule la console
    responsable peut lancer un TP et clôturer la séance.
+8. Une console enseignant se joint à la séance d'un collègue : elle voit
+   les postes, la file d'aide et les conversations, écrit à un élève, et
+   l'élève lit son nom dans l'indicateur et sous la ligne qu'elle a
+   écrite.
+9. Une console jointe affiche les écrans et ouvre l'écran d'un poste en
+   grand ; chez la responsable, les écrans restent masqués et sa vue en
+   grand ne change pas.
+10. La console responsable se ferme puis revient : la séance a continué
+    sur les postes, et la console jointe s'y retrouve sans geste.
 
 ### 6.9 Décisions
 
@@ -1338,6 +1388,18 @@ nécessaire.
   remise à l'appairage est remplacée par la configuration de
   l'établissement, partagée par toutes ses consoles (RECONF-6). Plusieurs
   consoles sur une séance viennent à la tranche 8.
+- 7 novembre 2026, à la tranche 9 (IMPL.md, 6.5), choix de
+  l'utilisateur ; MULTI-6 à MULTI-11 sont proposés avec la tranche :
+  - une console enseignant jointe observe et communique (messages,
+    conversations, demandes d'aide) ; ni restrictions, ni pédagogie, ni
+    diffusion (MULTI-8) ;
+  - on se joint par un geste explicite, « Se joindre à la séance »
+    (MULTI-6) ;
+  - l'élève voit le nom des consoles jointes dans l'indicateur
+    (MULTI-9) ;
+  - la console responsable fermée, les consoles jointes attendent son
+    retour ; la reprise de la séance par une autre console reste une
+    question ouverte (MULTI-11).
 
 ### 6.10 Questions ouvertes
 
@@ -1355,6 +1417,9 @@ nécessaire.
   postes) ?
 - Rôles plus fins au sein de l'établissement (chef d'établissement vs
   délégué à la protection des données) : utile en v1, ou plus tard ?
+- La console responsable ne revient pas (panne, enseignant parti) : une
+  console jointe du rôle enseignant doit-elle pouvoir reprendre la
+  séance et en devenir responsable (MULTI-11) ?
 - Un élève a-t-il, lui aussi, une forme d'identité de confiance, ou
   reste-t-il entièrement du côté « poste » (chapitre 1) ?
 

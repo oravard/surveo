@@ -28,6 +28,10 @@
 //! récente, signée par l'établissement, et la remet à chaque console qui
 //! arrive ; il remet les demandes de modification des autres consoles à la
 //! console qui l'embarque, qui tient la configuration (RECONF-7).
+//!
+//! Plusieurs consoles sur une séance (IMPL.md, 6.5) : il remet les
+//! messages d'une console à une autre, ou à toutes les autres, sans les
+//! lire, avec le nom et les rôles de l'émettrice.
 
 use anyhow::{bail, Result};
 use bytes::Bytes;
@@ -533,6 +537,22 @@ impl Inner {
                 if self.host.lock().unwrap().as_deref() == Some(console) {
                     self.to_console(to, &ToConsole::Edited { id: *id, error: error.clone() });
                 }
+            }
+            FromConsole::Peer { to, msg } => self.peer(console, to.as_deref(), msg),
+        }
+    }
+
+    /// Message d'une console à une autre, ou à toutes les autres, à propos
+    /// d'une séance (MULTI-1) : remis sans être lu, avec le nom et les
+    /// rôles de l'émettrice, lus dans son certificat.
+    fn peer(&self, console: &str, to: Option<&str>, msg: &PeerMsg) {
+        let p = self.peers.lock().unwrap();
+        let Some(sender) = p.consoles.get(console) else { return };
+        let m = ToConsole::Peer { from: console.to_string(), name: sender.name.clone(), rights: sender.rights.clone(), msg: msg.clone() };
+        let text = serde_json::to_string(&m).unwrap();
+        for (member, c) in p.consoles.iter().filter(|(m, _)| m.as_str() != console && to.is_none_or(|t| t == m.as_str())) {
+            if c.out.control.try_send(Frame::Text(text.clone())).is_err() {
+                log::warn!("console {member} saturée : message perdu");
             }
         }
     }

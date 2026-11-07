@@ -6,13 +6,15 @@
   // l'aide d'un seul geste (AIDE-1) ; une pastille signale un nouveau
   // message (CHAT-4) ; il dit tout le temps que l'écran du poste est
   // montré à la classe (DIFF-3) et rouvre la diffusion fermée (DIFF-6).
+  // Il nomme les autres consoles jointes à la séance (MULTI-9).
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
+  import { andList } from '$shared/text';
   import { comm } from './comm.svelte';
 
-  type SessionView = { teacher: string; ends_at_ms: number };
+  type SessionView = { teacher: string; with: string[]; ends_at_ms: number };
   type RestrictionsView = { exam_ends_at_ms: number | null; items: string[] };
 
   let session: SessionView | null = $state(null);
@@ -52,7 +54,7 @@
         </span>
       {:else}
         <span class="text" data-tauri-drag-region>
-          Ce poste est relié à la séance de <b>{session.teacher}</b> jusqu'à
+          Ce poste est relié à la séance de <b>{session.teacher}</b>{#if session.with.length}, avec <b>{andList(session.with)}</b>,{/if} jusqu'à
           <span class="mono">{hhmm(session.ends_at_ms)}</span>.
         </span>
       {/if}

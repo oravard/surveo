@@ -36,6 +36,14 @@ pub struct StationFrame<'a> {
     pub focus: bool,
 }
 
+impl StationFrame<'_> {
+    /// L'image ne sert qu'à la tuile du poste : une autre console de la
+    /// séance le regarde en grand, et il n'envoie plus de miniatures.
+    pub fn tile_only(&self) -> bool {
+        !self.cast && !self.focus
+    }
+}
+
 /// Au-delà de ce débit, la console écarte les messages d'un élève ;
 /// l'agent le retient déjà à [`CHAT_BURST`] et le lui dit (CHAT-5).
 const CONSOLE_BURST: usize = 2 * CHAT_BURST;
@@ -81,10 +89,11 @@ impl Engine {
         s.members.contains(member) || self.online.get(member).is_some_and(|o| o.session.as_ref() == Some(&s.id))
     }
 
-    /// Le poste est connecté et dans la séance : il peut recevoir.
+    /// Le poste est connecté et dans la séance, celle de cette console ou
+    /// celle à laquelle elle est jointe : il peut recevoir.
     fn reachable(&self, member: &str) -> bool {
-        let Some(s) = &self.session else { return false };
-        self.online.get(member).is_some_and(|o| o.session.as_ref() == Some(&s.id))
+        let Some(sid) = self.current_session() else { return false };
+        self.online.get(member).is_some_and(|o| o.session.as_ref() == Some(sid))
     }
 
     // --- Messages (MSG-1 à MSG-5) ----------------------------------------
@@ -94,6 +103,16 @@ impl Engine {
     /// Un poste absent le reçoit à son retour (MSG-5). Le message entre
     /// aussi dans la conversation de chaque poste, pour être relu.
     pub fn send_message(&mut self, members: &[MemberId], text: &str, file: Option<String>, now: u64) -> Result<()> {
+        if self.joined.is_some() {
+            ensure!(file.is_none(), "Seule la console responsable de la séance renvoie à un fichier distribué.");
+            return self.act(SessionAction::Message { members: members.to_vec(), text: text.into() }, "Le message n'a pas été envoyé");
+        }
+        self.send_message_as(None, members, text, file, now)
+    }
+
+    /// Message écrit ici, ou par une console jointe sous son nom
+    /// (`author`, MULTI-9).
+    pub(super) fn send_message_as(&mut self, author: Option<&str>, members: &[MemberId], text: &str, file: Option<String>, now: u64) -> Result<()> {
         let s = self.session.as_ref().ok_or_else(|| anyhow!("Les messages s'envoient pendant une séance."))?;
         let text = text.trim().to_string();
         ensure!(!text.is_empty(), "Écrivez le message.");
@@ -112,11 +131,12 @@ impl Engine {
             }
             None => None,
         };
-        let info = MessageInfo { id: random_id(), text: text.clone(), file: file.clone() };
+        let author = author.map(String::from);
+        let info = MessageInfo { id: random_id(), text: text.clone(), file: file.clone(), author: author.clone() };
         let s = self.session.as_mut().expect("séance ouverte");
         let sid = s.id.clone();
         s.messages.push(SentMessage { info: info.clone(), at_ms: now, waiting: targets.iter().cloned().collect() });
-        let entry = |member: Option<MemberId>| ChatEntry { id: info.id.clone(), member, teacher: true, message: true, text: text.clone(), file: file.clone(), at_ms: now };
+        let entry = |member: Option<MemberId>| ChatEntry { id: info.id.clone(), member, teacher: true, message: true, text: text.clone(), file: file.clone(), author: author.clone(), at_ms: now };
         if members.is_empty() {
             s.chat.push(entry(None));
         } else {
@@ -125,7 +145,7 @@ impl Engine {
             }
         }
         self.save_session();
-        let line = ChatLine { id: info.id.clone(), teacher: true, all: members.is_empty(), message: true, text, file, age_ms: 0 };
+        let line = ChatLine { id: info.id.clone(), teacher: true, all: members.is_empty(), message: true, text, file, author, age_ms: 0 };
         for m in targets.iter().filter(|m| self.reachable(m)).cloned().collect::<Vec<_>>() {
             self.send(Target::Members(vec![m]), Command::Chat { session: sid.clone(), lines: vec![line.clone()] });
         }
@@ -185,6 +205,7 @@ impl Engine {
                 message: e.message,
                 text: e.text.clone(),
                 file: e.file.clone(),
+                author: e.author.clone(),
                 age_ms: now.saturating_sub(e.at_ms),
             })
             .collect()
@@ -193,6 +214,18 @@ impl Engine {
     /// L'enseignant écrit à un poste, ou à toute la séance (`None`) : une
     /// annonce, qui entre dans la conversation de chaque poste (CHAT-3).
     pub fn write_chat(&mut self, member: Option<&str>, text: &str, now: u64) -> Result<()> {
+        if self.joined.is_some() {
+            if let Some(m) = member {
+                self.guest_read(m);
+            }
+            return self.act(SessionAction::Chat { member: member.map(Into::into), text: text.into() }, "Votre message n'a pas été envoyé");
+        }
+        self.write_chat_as(None, member, text, now)
+    }
+
+    /// Ligne écrite ici, ou par une console jointe sous son nom (`author`,
+    /// MULTI-9) : elle ne vaut pas lecture pour cette console-ci.
+    pub(super) fn write_chat_as(&mut self, author: Option<&str>, member: Option<&str>, text: &str, now: u64) -> Result<()> {
         ensure!(self.session.is_some(), "Les conversations n'existent que pendant une séance.");
         let text = text.trim().to_string();
         ensure!(!text.is_empty(), "Écrivez votre message.");
@@ -207,12 +240,13 @@ impl Engine {
         let id = random_id();
         let s = self.session.as_mut().expect("séance ouverte");
         let sid = s.id.clone();
-        s.chat.push(ChatEntry { id: id.clone(), member: member.map(Into::into), teacher: true, message: false, text: text.clone(), file: None, at_ms: now });
+        let author = author.map(String::from);
+        s.chat.push(ChatEntry { id: id.clone(), member: member.map(Into::into), teacher: true, message: false, text: text.clone(), file: None, author: author.clone(), at_ms: now });
         self.save_session();
-        if let Some(m) = member {
+        if let (Some(m), None) = (member, &author) {
             self.unread.remove(m);
         }
-        let line = ChatLine { id, teacher: true, all: member.is_none(), message: false, text, file: None, age_ms: 0 };
+        let line = ChatLine { id, teacher: true, all: member.is_none(), message: false, text, file: None, author, age_ms: 0 };
         for m in targets.into_iter().filter(|m| self.reachable(m)).collect::<Vec<_>>() {
             self.send(Target::Members(vec![m]), Command::Chat { session: sid.clone(), lines: vec![line.clone()] });
         }
@@ -245,7 +279,7 @@ impl Engine {
                     return;
                 }
                 said.push_back(now);
-                let e = ChatEntry { id, member: Some(from.into()), teacher: false, message: false, text, file: None, at_ms: now };
+                let e = ChatEntry { id, member: Some(from.into()), teacher: false, message: false, text, file: None, author: None, at_ms: now };
                 self.session.as_mut().expect("séance ouverte").chat.push(e.clone());
                 self.save_session();
                 *self.unread.entry(from.into()).or_default() += 1;
@@ -254,13 +288,14 @@ impl Engine {
                 e
             }
         };
-        let line = ChatLine { id: entry.id, teacher: false, all: false, message: false, text: entry.text, file: None, age_ms: now.saturating_sub(entry.at_ms) };
+        let line = ChatLine { id: entry.id, teacher: false, all: false, message: false, text: entry.text, file: None, author: None, age_ms: now.saturating_sub(entry.at_ms) };
         self.send(Target::Members(vec![from.into()]), Command::Chat { session: session.into(), lines: vec![line] });
     }
 
     /// L'enseignant a lu la conversation d'un poste.
     pub fn read_chat(&mut self, member: &str) {
         self.unread.remove(member);
+        self.guest_read(member);
     }
 
     // --- Demandes d'aide (AIDE-1 à AIDE-4) -----------------------------------
@@ -334,6 +369,9 @@ impl Engine {
     /// lève, sans toucher les autres, et l'élève voit qu'elle a été prise
     /// en compte (AIDE-3, AIDE-4).
     pub fn help_done(&mut self, member: &str) -> Result<()> {
+        if self.joined.is_some() {
+            return self.act(SessionAction::HelpDone { member: member.into() }, "La demande d'aide n'a pas été marquée comme traitée");
+        }
         let s = self.session.as_mut().ok_or_else(|| anyhow!("Aucune séance ouverte."))?;
         let i = s.help.iter().position(|r| r.member == member).ok_or_else(|| anyhow!("Ce poste n'attend plus d'aide."))?;
         let r = s.help.remove(i);
@@ -522,15 +560,17 @@ impl Engine {
     /// celle de la vue en grand ne va qu'à la console (FOCUS-1). Rend
     /// l'image et où la montrer, ou rien si elle n'appartient à aucune des
     /// deux.
+    /// Le poste ne capture qu'une fois pour toutes les consoles qui le
+    /// regardent en grand (MULTI-7) : toute image de son écran va à la vue
+    /// en grand, et à sa tuile pour un poste de la séance.
     pub fn station_cast_frame<'a>(&self, from: &str, payload: &'a [u8]) -> Option<StationFrame<'a>> {
         let (id, jpeg) = decode_cast(payload)?;
-        let cast = self.session.as_ref()?.cast.as_ref().is_some_and(|c| c.id == id && c.source.as_deref() == Some(from));
-        let focused = self.focus.as_ref().is_some_and(|f| f.member == from);
-        let focus = focused && (cast || self.focus.as_ref().is_some_and(|f| f.id == id));
+        let cast = self.session.as_ref().and_then(|s| s.cast.as_ref()).is_some_and(|c| c.id == id && c.source.as_deref() == Some(from));
+        let focus = self.focus.as_ref().is_some_and(|f| f.member == from);
         if cast {
             self.forward_cast(payload);
         }
-        (cast || focus).then_some(StationFrame { jpeg, cast, focus })
+        (cast || focus || self.reachable(from)).then_some(StationFrame { jpeg, cast, focus })
     }
 
     // --- Vue en grand (FOCUS-1 à FOCUS-7) ------------------------------------
@@ -539,7 +579,7 @@ impl Engine {
     /// une diffusion, vers la console seule (IMPL.md, 4.2). Une autre vue
     /// ouverte se ferme.
     pub fn open_focus(&mut self, member: &str, now: u64) -> Result<()> {
-        ensure!(self.session.is_some(), "La vue en grand n'existe que pendant une séance.");
+        ensure!(self.current_session().is_some(), "La vue en grand n'existe que pendant une séance.");
         ensure!(self.reachable(member), "Ce poste n'est pas connecté à la séance.");
         if self.focus.as_ref().is_some_and(|f| f.member == member) {
             return Ok(());
@@ -547,6 +587,12 @@ impl Engine {
         self.close_focus();
         self.focus = Some(FocusRun { member: member.into(), id: random_id(), sent_ms: 0 });
         self.send_focus(now);
+        // Une console jointe sans le rôle enseignant agit en technicien
+        // (MULTI-10).
+        if self.joined.is_some() && !self.rights().contains(&Right::Teacher) {
+            let name = self.station_name(member);
+            self.audit("Écran vu en grand", &name, now);
+        }
         Ok(())
     }
 
@@ -554,7 +600,7 @@ impl Engine {
     /// diffusé si la diffusion de son écran continue (FOCUS-6, FOCUS-7).
     pub fn close_focus(&mut self) {
         let Some(f) = self.focus.take() else { return };
-        let Some(sid) = self.session.as_ref().map(|s| s.id.clone()) else { return };
+        let Some(sid) = self.current_session().cloned() else { return };
         if self.online.contains_key(&f.member) {
             self.send(Target::Members(vec![f.member]), Command::Focus { session: sid, focus: None });
         }
@@ -567,7 +613,7 @@ impl Engine {
 
     /// Envoie (ou renouvelle) la vue en grand au poste.
     fn send_focus(&mut self, now: u64) {
-        let Some(sid) = self.session.as_ref().map(|s| s.id.clone()) else { return };
+        let Some(sid) = self.current_session().cloned() else { return };
         let Some(f) = self.focus.as_mut() else { return };
         f.sent_ms = now;
         let (member, id) = (f.member.clone(), f.id.clone());
@@ -587,7 +633,7 @@ impl Engine {
     /// vue se ferme (FOCUS-7). Un poste qui revient sans séance va la
     /// rejoindre : la vue l'attend.
     pub(super) fn focus_status(&mut self, from: &str, session: Option<&SessionId>) {
-        let current = self.session.as_ref().map(|s| &s.id);
+        let current = self.current_session();
         if self.focus.as_ref().is_some_and(|f| f.member == from) && session.is_some_and(|x| Some(x) != current) {
             self.focus = None;
         }
@@ -611,6 +657,7 @@ impl Engine {
             message: e.message,
             text: e.text.clone(),
             file: e.file.as_ref().map(|f| f.name.clone()),
+            author: e.author.clone(),
             at_ms: e.at_ms,
         };
         let mut members: Vec<Option<MemberId>> = vec![];
@@ -904,8 +951,10 @@ mod tests {
         assert_eq!(e.station_cast_frame("a", &payload), Some(StationFrame { jpeg: b"ecran", cast: true, focus: true }));
         let frame = rec.1.lock().unwrap().pop().unwrap();
         assert_eq!(decode_fanout_frame(&frame).unwrap().1, vec!["b", "c"]);
-        assert_eq!(e.station_cast_frame("b", &payload), None, "seule la source diffuse");
-        assert_eq!(e.station_cast_frame("a", &encode_cast("autre", b"x")), None);
+        assert!(e.station_cast_frame("b", &payload).unwrap().tile_only(), "seule la source diffuse");
+        assert!(rec.1.lock().unwrap().is_empty());
+        // Vu en grand, toute image du poste va à la vue (MULTI-7).
+        assert_eq!(e.station_cast_frame("a", &encode_cast("autre", b"x")), Some(StationFrame { jpeg: b"x", cast: false, focus: true }));
 
         // Remplacée par la diffusion de l'enseignant à un poste seulement :
         // les autres ne la reçoivent plus.
@@ -953,7 +1002,10 @@ mod tests {
         let payload = encode_cast(&id, b"ecran");
         assert_eq!(e.station_cast_frame("a", &payload), Some(StationFrame { jpeg: b"ecran", cast: false, focus: true }));
         assert!(rec.1.lock().unwrap().is_empty());
-        assert_eq!(e.station_cast_frame("b", &payload), None);
+        // Un autre poste de la séance, vu en grand par une autre console :
+        // l'image sert à sa tuile.
+        assert!(e.station_cast_frame("b", &payload).unwrap().tile_only());
+        assert_eq!(e.station_cast_frame("inconnu", &payload), None);
 
         // Le bail se renouvelle, avec le même identifiant.
         e.tick(T0 + 1000);

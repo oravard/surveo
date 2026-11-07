@@ -5,7 +5,8 @@
 //! travail, répond à un sondage, reçoit un message, converse avec
 //! l'enseignant, demande de l'aide, reçoit une diffusion et voit son
 //! écran diffusé. Une seconde console rejoint l'établissement par un code,
-//! se joint au relais de la première, puis en est retirée.
+//! se joint au relais de la première, puis en est retirée ; une autre se
+//! joint à la séance de la première.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -116,10 +117,10 @@ async fn minimal_session_from_station_to_console() {
                             Some(f) if f.cast => {
                                 shared.fetch_add(1, Ordering::Relaxed);
                             }
-                            Some(_) => {
+                            Some(f) if f.focus => {
                                 focused.fetch_add(1, Ordering::Relaxed);
                             }
-                            None => {}
+                            _ => {}
                         },
                     },
                 }
@@ -492,9 +493,10 @@ async fn an_older_station_updates_itself_after_the_session() {
     let audit = engine.lock().unwrap().view().audit.unwrap();
     assert!(audit.iter().any(|a| a.action == format!("Mise à jour en {CONSOLE_VERSION} proposée") && a.target == "poste 01"), "{audit:?}");
 
-    // Une console sans le rôle enseignant n'est pas obéie (CONF-3).
+    // Une console sans le rôle enseignant n'est pas obéie (CONF-3), sauf
+    // pour identifier un poste (SALLE-4) ou voir son écran (MULTI-8).
     let mut other = relay.attach_console("console-technicien", "M. Petit", &[surveo_protocol::Right::Technician]);
-    let cmd = surveo_protocol::Command::Identify { number: "07".into(), seconds: 3 };
+    let cmd = surveo_protocol::Command::ListApps;
     other.sender.send(&surveo_protocol::FromConsole::Send { id: 4242, to: surveo_protocol::Target::All, cmd });
     let refusal = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(f) = other.frames.recv().await {
@@ -509,18 +511,32 @@ async fn an_older_station_updates_itself_after_the_session() {
     .await
     .expect("réponse du poste");
     assert_eq!(refusal, (false, Some("la console n'a pas le rôle enseignant".into())));
-    assert!(ui.identified.lock().unwrap().is_empty());
+    let cmd = surveo_protocol::Command::Identify { number: "07".into(), seconds: 3 };
+    other.sender.send(&surveo_protocol::FromConsole::Send { id: 4243, to: surveo_protocol::Target::All, cmd });
+    until("poste identifié par le technicien", || ui.identified.lock().unwrap().as_slice() == ["07"]).await;
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// Moteur attaché à un flux de trames du relais, et ses échéances.
-fn drive(engine: Arc<Mutex<Engine>>, mut frames: tokio::sync::mpsc::Receiver<Frame>) {
+fn drive(engine: Arc<Mutex<Engine>>, frames: tokio::sync::mpsc::Receiver<Frame>) {
+    drive_counting(engine, frames, Arc::default());
+}
+
+/// De même, en comptant les images reçues pour la vue en grand.
+fn drive_counting(engine: Arc<Mutex<Engine>>, mut frames: tokio::sync::mpsc::Receiver<Frame>, focused: Arc<AtomicUsize>) {
     let ticker = engine.clone();
     tokio::spawn(async move {
         while let Some(f) = frames.recv().await {
-            if let Frame::Text(t) = f {
-                engine.lock().unwrap().handle(serde_json::from_str::<ToConsole>(&t).unwrap(), now_ms());
+            match f {
+                Frame::Text(t) => engine.lock().unwrap().handle(serde_json::from_str::<ToConsole>(&t).unwrap(), now_ms()),
+                Frame::Binary(b) => {
+                    if let Some((BinKind::Cast, member, payload)) = decode_console_frame(&b) {
+                        if engine.lock().unwrap().station_cast_frame(member, payload).is_some_and(|f| f.focus) {
+                            focused.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
             }
         }
     });
@@ -667,6 +683,91 @@ async fn a_joined_console_shares_the_rooms_of_the_relay_console() {
     until("même configuration", || serial(&host) == serial(&tech)).await;
     let audit = host.lock().unwrap().view().audit.unwrap();
     assert!(audit.iter().any(|a| a.action == "Salle créée (4 × 3)" && a.who == "M. Petit"), "{audit:?}");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Plusieurs consoles sur une séance, à travers le relais réel (MULTI-6 à
+/// MULTI-11) : une console enseignant se joint à la séance de la
+/// première, l'élève la voit nommée et lit ce qu'elle lui écrit ; elle
+/// regarde son écran en grand sans rien changer chez la responsable, puis
+/// quitte la séance.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_console_joins_the_session_of_the_first() {
+    use surveo_console::remote;
+    use surveo_protocol::Right;
+    let tmp = std::env::temp_dir().join(format!("surveo-e2e-{}", random_id()));
+    let mut host = Engine::new(Store::new(tmp.join("console")), now_ms()).unwrap();
+    host.create_establishment("Lycée test", "M. Durand").unwrap();
+    let room = host.create_room("B204", 6, 5).unwrap();
+    let r = host.relay_setup().unwrap();
+    let relay = Relay::start(RelayConfig { identity: r.relay, trust: r.trust, port: 0, discovery: None, revocations: None }).await.unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let local = relay.attach_console(&r.console, &r.name, &r.rights);
+    host.attach(Box::new(local.sender.clone()));
+    let host = Arc::new(Mutex::new(host));
+    let host_focused = Arc::new(AtomicUsize::new(0));
+    drive_counting(host.clone(), local.frames, host_focused.clone());
+
+    // Un poste de la salle, dans la séance de la première console.
+    let mut package = host.lock().unwrap().package(&room).unwrap();
+    package.relays = vec![addr.clone()];
+    let identity = Identity::enroll_agent(&package, &new_member_id("poste")).unwrap();
+    let member = identity.member().to_string();
+    let mut setup = AgentSetup::new(tmp.join("agent"), package, identity);
+    setup.files_dir = tmp.join("eleve").join("Surveo");
+    setup.synthetic_screen = Some(1);
+    setup.discovery_port = 47967;
+    setup.proxy = Arc::new(MemoryProxy::default());
+    let ui = Arc::new(RecordingUi::default());
+    let (_student, run) = core::prepare(setup, ui.clone()).unwrap();
+    tokio::spawn(run);
+    host.lock().unwrap().open_session(now_ms() + DEFAULT_DURATION_MS, now_ms()).unwrap();
+    let tile = |e: &Arc<Mutex<Engine>>| e.lock().unwrap().view().room.and_then(|r| r.stations.first().cloned());
+    until("poste dans la séance", || tile(&host).is_some_and(|s| s.state == StationState::InSession)).await;
+
+    // Une collègue rejoint l'établissement, puis le relais.
+    let code = host.lock().unwrap().start_pairing(&[Right::Teacher], now_ms()).unwrap();
+    let (grant, secret, via) = remote::pair(&code, "Mme Martin", Some(&addr), "0.9.0", 47968).await.unwrap();
+    let mut other = Engine::new(Store::new(tmp.join("console-2")), now_ms()).unwrap();
+    other.join_establishment(grant, secret, "Mme Martin", &via, now_ms()).unwrap();
+    let (me, trust, known) = other.client_identity().unwrap();
+    let (ws, at) = remote::connect(&me, &trust, &known, 47968).await.unwrap();
+    let (link, frames) = remote::link(ws);
+    other.relay_joined(&at, Box::new(link));
+    let other = Arc::new(Mutex::new(other));
+    let focused = Arc::new(AtomicUsize::new(0));
+    drive_counting(other.clone(), frames, focused.clone());
+
+    // La salle lui dit la séance de M. Durand ; elle s'y joint (MULTI-6).
+    until("séance annoncée", || other.lock().unwrap().view().joinable.is_some_and(|j| j.can_join)).await;
+    other.lock().unwrap().join_session(now_ms()).unwrap();
+    until("séance rejointe", || other.lock().unwrap().view().session.is_some()).await;
+    until("poste dans la séance, vu par la console jointe", || tile(&other).is_some_and(|s| s.state == StationState::InSession)).await;
+    assert_eq!(other.lock().unwrap().view().session.unwrap().teacher, "M. Durand");
+    // L'élève la voit nommée (MULTI-9) ; la responsable aussi (MULTI-10).
+    until("console jointe nommée chez l'élève", || ui.session.lock().unwrap().as_ref().is_some_and(|s| s.with == ["Mme Martin"])).await;
+    assert_eq!(host.lock().unwrap().view().session.unwrap().guests[0].name, "Mme Martin");
+
+    // Elle écrit à l'élève : la ligne lui arrive sous son nom.
+    other.lock().unwrap().write_chat(Some(&member), "Je passe te voir.", now_ms()).unwrap();
+    let line = || ui.comm.lock().unwrap().as_ref().and_then(|c| c.lines.iter().find(|l| l.text == "Je passe te voir.").cloned());
+    until("ligne reçue par l'élève", || line().is_some()).await;
+    assert_eq!(line().unwrap().author.as_deref(), Some("Mme Martin"));
+
+    // Elle regarde l'écran du poste en grand : la responsable n'en voit
+    // rien et garde son plan (MULTI-7).
+    other.lock().unwrap().open_focus(&member, now_ms()).unwrap();
+    until("images de la vue en grand reçues", || focused.load(Ordering::Relaxed) >= 2).await;
+    assert_eq!(host_focused.load(Ordering::Relaxed), 0);
+    assert!(host.lock().unwrap().view().session.unwrap().focus.is_none());
+
+    // Elle quitte la séance : l'indicateur ne la nomme plus.
+    other.lock().unwrap().leave_session(now_ms()).unwrap();
+    until("console jointe partie", || ui.session.lock().unwrap().as_ref().is_some_and(|s| s.with.is_empty())).await;
+    assert!(host.lock().unwrap().view().session.unwrap().guests.is_empty());
+    let audit = host.lock().unwrap().view().audit.unwrap();
+    assert!(audit.iter().any(|a| a.action == "Console jointe à la séance" && a.who == "Mme Martin"), "{audit:?}");
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

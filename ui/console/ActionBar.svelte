@@ -4,9 +4,11 @@
   // actions courantes sont visibles (pause, message, fichier, TP,
   // sondage), les autres sous « Plus », dont la diffusion de l'écran de
   // l'enseignant (DIFF-1). Un seul poste sélectionné : « Voir en grand »
-  // (FOCUS-3), d'où son écran se montre à la classe (FOCUS-4).
+  // (FOCUS-3), d'où son écran se montre à la classe (FOCUS-4). Une console
+  // jointe à la séance d'une autre n'a que le message, si elle a le rôle
+  // enseignant, la vue en grand et l'identification (MULTI-8).
   import Icon from '$shared/Icon.svelte';
-  import { ui, selection, call, targets, openFocus, type PopKind } from './store.svelte';
+  import { ui, selection, call, targets, openFocus, guest, canTalk, type PopKind } from './store.svelte';
   import PausePop from './PausePop.svelte';
   import WebPop from './WebPop.svelte';
   import AppsPop from './AppsPop.svelte';
@@ -21,6 +23,7 @@
   const room = $derived(ui.view!.room!);
   const session = $derived(ui.view!.session && ui.view!.session.room_id === room.id ? ui.view!.session : null);
   const count = $derived(selection.size);
+  const lead = $derived(session !== null && !guest());
   const online = $derived(room.stations.filter((s) => s.state !== 'off').length);
   const t = $derived(targets());
   const scope = $derived(t.all ? `toute la salle (${t.stations.length} poste${t.stations.length > 1 ? 's' : ''})` : `${count} poste${count > 1 ? 's' : ''}`);
@@ -70,14 +73,20 @@
   </div>
   <div class="actions">
     {#if session}
-      <button class="bbtn" data-pop-toggle onclick={pause} aria-expanded={pop === 'pause'}
-        title={allPaused ? 'Reprendre l’écran des postes' : 'Mettre l’écran des postes en pause'}>
-        <Icon name={allPaused ? 'play' : 'pause'} />{allPaused ? 'Reprendre' : 'Pause'}
-      </button>
-      <button class="bbtn" data-pop-toggle onclick={() => toggle('msg')} aria-expanded={pop === 'msg'} title="Envoyer un message"><Icon name="msg" />Message</button>
-      <button class="bbtn" data-pop-toggle onclick={() => toggle('file')} aria-expanded={pop === 'file'} title="Distribuer des fichiers"><Icon name="file" />Fichier</button>
-      <button class="bbtn" data-pop-toggle onclick={() => toggle('tp')} aria-expanded={pop === 'tp'} title="Lancer un TP"><Icon name="list" />TP</button>
-      <button class="bbtn" data-pop-toggle onclick={() => toggle('poll')} aria-expanded={pop === 'poll'} title="Lancer un sondage"><Icon name="poll" />Sondage</button>
+      {#if lead}
+        <button class="bbtn" data-pop-toggle onclick={pause} aria-expanded={pop === 'pause'}
+          title={allPaused ? 'Reprendre l’écran des postes' : 'Mettre l’écran des postes en pause'}>
+          <Icon name={allPaused ? 'play' : 'pause'} />{allPaused ? 'Reprendre' : 'Pause'}
+        </button>
+      {/if}
+      {#if canTalk()}
+        <button class="bbtn" data-pop-toggle onclick={() => toggle('msg')} aria-expanded={pop === 'msg'} title="Envoyer un message"><Icon name="msg" />Message</button>
+      {/if}
+      {#if lead}
+        <button class="bbtn" data-pop-toggle onclick={() => toggle('file')} aria-expanded={pop === 'file'} title="Distribuer des fichiers"><Icon name="file" />Fichier</button>
+        <button class="bbtn" data-pop-toggle onclick={() => toggle('tp')} aria-expanded={pop === 'tp'} title="Lancer un TP"><Icon name="list" />TP</button>
+        <button class="bbtn" data-pop-toggle onclick={() => toggle('poll')} aria-expanded={pop === 'poll'} title="Lancer un sondage"><Icon name="poll" />Sondage</button>
+      {/if}
       {#if one}
         <button class="bbtn" onclick={() => openFocus(one.member)} title={`Voir l'écran du poste ${one.number} en grand, avant de le montrer à la classe`}><Icon name="expand" />Voir en grand</button>
       {/if}
@@ -104,7 +113,7 @@
     <MessagePop members={t.members} {scope} onclose={close} />
   {:else if pop === 'more'}
     <div class="menu" role="menu" use:outside={close} onkeydown={(e) => e.key === 'Escape' && close()} tabindex="-1">
-      {#if session}
+      {#if session && lead}
         <button class="opt" role="menuitem" onclick={() => (ui.pop = 'web')}><Icon name="globe" /><span>Filtrage web…<small>Liste d'autorisation, de blocage, ou tout bloquer</small></span></button>
         <button class="opt" role="menuitem" onclick={() => (ui.pop = 'apps')}><Icon name="appx" /><span>Applications interdites…<small>Fermées dès qu'elles s'ouvrent, jusqu'à la fin de la séance</small></span></button>
         <button class="opt" role="menuitem" onclick={() => (ui.pop = 'open-apps')} disabled={!one}>

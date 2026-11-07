@@ -50,6 +50,7 @@ const DARK: Option<tauri::Theme> = Some(tauri::Theme::Dark);
 /// Taille de l'indicateur, déplié et réduit (AGENT-2) ; il gagne une
 /// ligne quand des restrictions s'appliquent (MAIT-1).
 const INDICATOR_SIZE: (f64, f64) = (680.0, 46.0);
+const INDICATOR_MAX_WIDTH: f64 = 1100.0;
 const INDICATOR_TALL: f64 = 74.0;
 const INDICATOR_COMPACT: (f64, f64) = (200.0, 46.0);
 const NOTICE_SIZE: (f64, f64) = (480.0, 64.0);
@@ -105,12 +106,16 @@ struct IndicatorState {
 fn indicator_size(app: &tauri::AppHandle) -> (f64, f64) {
     let state = app.state::<AppState>();
     let sharing = state.comm.lock().unwrap().as_ref().is_some_and(|c| c.sharing.as_ref().is_some_and(|s| !s.asking));
+    // Nommer les consoles jointes (MULTI-9) ne doit pas couper l'heure de
+    // fin (REJ-4) : l'indicateur s'élargit d'autant, dans une limite.
+    let with: usize = state.session.lock().unwrap().as_ref().map_or(0, |s| s.with.iter().map(|n| n.chars().count() + 4).sum());
+    let width = (INDICATOR_SIZE.0 + with as f64 * 7.5).min(INDICATOR_MAX_WIDTH);
     if *state.compact.lock().unwrap() {
         INDICATOR_COMPACT
     } else if state.restrictions.lock().unwrap().items.is_empty() && !sharing {
-        INDICATOR_SIZE
+        (width, INDICATOR_SIZE.1)
     } else {
-        (INDICATOR_SIZE.0, INDICATOR_TALL)
+        (width, INDICATOR_TALL)
     }
 }
 

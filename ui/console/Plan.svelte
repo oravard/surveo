@@ -3,10 +3,11 @@
   // poste, placée comme dans la salle réelle ; les nouveaux postes
   // attendent dans « postes à placer ». On place un poste en le glissant,
   // ou au clavier : « Placer » puis la place choisie. Un fichier glissé
-  // sur le plan est distribué aux postes visés (DISTRIB-1).
+  // sur le plan est distribué aux postes visés (DISTRIB-1), par la console
+  // responsable de la séance seulement (MULTI-8).
   import Icon from '$shared/Icon.svelte';
   import type { StationView } from '$shared/bindings/StationView';
-  import { ui, call, targets, distributeDropped, hasRight, type DialogKind } from './store.svelte';
+  import { ui, call, targets, distributeDropped, hasRight, guest, type DialogKind } from './store.svelte';
   import Tile from './Tile.svelte';
 
   let { show }: { show: (d: DialogKind) => void } = $props();
@@ -14,6 +15,7 @@
   const view = $derived(ui.view!);
   const room = $derived(view.room!);
   const session = $derived(view.session && view.session.room_id === room.id ? view.session : null);
+  const lead = $derived(session !== null && !guest());
   const placed = $derived(new Map(room.stations.filter((s) => s.pos).map((s) => [`${s.pos!.col},${s.pos!.row}`, s])));
   const unplaced = $derived(room.stations.filter((s) => !s.pos));
   const cells = $derived(
@@ -29,7 +31,7 @@
   });
 
   function overFiles(e: DragEvent) {
-    if (session && e.dataTransfer?.types.includes('Files')) {
+    if (lead && e.dataTransfer?.types.includes('Files')) {
       e.preventDefault();
       filesOver = true;
     }
@@ -37,7 +39,7 @@
 
   function dropFiles(e: DragEvent) {
     filesOver = false;
-    if (!session || !e.dataTransfer?.files.length) return;
+    if (!lead || !e.dataTransfer?.files.length) return;
     e.preventDefault();
     distributeDropped(e.dataTransfer.files, targets().members);
   }
@@ -116,7 +118,7 @@
           ondrop={(e) => drop(e, c.col, c.row)}
         >
           {#if s}
-            <Tile station={s} inSession={session !== null} screensOn={session?.screens_on ?? false} ondragstart={(e) => startDrag(e, s)}
+            <Tile station={s} inSession={session !== null} {lead} screensOn={session?.screens_on ?? false} ondragstart={(e) => startDrag(e, s)}
               onplacehere={ui.placing && ui.placing !== s.member ? () => placeAt(ui.placing!, c.col, c.row) : undefined} />
           {:else if ui.placing}
             <button class="slot" onclick={() => placeAt(ui.placing!, c.col, c.row)}>Placer ici</button>

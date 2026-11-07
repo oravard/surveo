@@ -1,7 +1,7 @@
-Surveo {VERSION} — version d'essai « configuration partagée »
-==============================================================
+Surveo {VERSION} — version d'essai « plusieurs consoles sur une séance »
+=======================================================================
 
-Cette version contient les sept premières tranches de Surveo :
+Cette version contient les neuf premières tranches de Surveo :
   - la console de l'enseignant, avec son relais intégré (aucun serveur) ;
   - l'agent des postes élèves ;
   - le plan de la salle, les miniatures des écrans, l'ouverture, la
@@ -13,7 +13,7 @@ Cette version contient les sept premières tranches de Surveo :
   - la pédagogie : modèles de TP, suivi des étapes, rendus des élèves,
     distribution de fichiers, sondages ;
   - la communication : messages, conversation avec chaque poste,
-    demande d'aide, diffusion d'écran ;
+    demande d'aide, diffusion d'écran, écran d'un poste vu en grand ;
   - les mises à jour des postes par la console, signées par le projet
     Surveo, et l'espace « Administrer » : versions des postes, réglage
     des mises à jour, journal d'audit ;
@@ -21,12 +21,14 @@ Cette version contient les sept premières tranches de Surveo :
     console jointe au relais d'une autre ;
   - la configuration partagée : toutes les consoles de l'établissement
     voient les mêmes salles, les mêmes plans et les mêmes numéros de
-    poste, et les listes communes de sites et d'applications.
+    poste, et les listes communes de sites et d'applications ;
+  - plusieurs consoles sur une même séance : un collègue se joint à la
+    séance, observe et écrit aux élèves.
 
-Passer de la 0.5 ou de la 0.6 à cette version : installez seulement la
+Passer de la 0.5, 0.6, 0.7 ou 0.8 à cette version : installez seulement la
 nouvelle console, avec son dossier mises-a-jour, à la place de
 l'ancienne. Les postes se mettent à jour d'eux-mêmes, hors séance (voir
-3., « Mises à jour et administration »). Une console 0.6 et une console
+3., « Mises à jour et administration »). Une console 0.8 et une console
 de cette version ne se parlent pas : installez la même version sur
 toutes les consoles. Les salles, les postes et leur place sur le plan,
 les listes et la bibliothèque sont gardés ; une console jointe reprend
@@ -188,8 +190,11 @@ ne l'est pas.
     diffusion » sur l'indicateur la rouvre). Tracer un rectangle sur
     l'aperçu, dans le panneau, ne diffuse que cette partie de l'écran.
     Sous Wayland, le système demande l'accord pour partager l'écran.
-  - Menu d'une tuile > « Montrer son écran à la classe » : l'élève de ce
-    poste voit tout le temps que son écran est montré.
+  - Double-clic sur une tuile (ou menu de la tuile > « Voir en grand ») :
+    l'écran du poste en grand, sans que l'élève en soit averti ;
+    « Taille réelle » le montre pixel pour pixel. « Montrer à la classe »
+    le diffuse depuis là : l'élève de ce poste voit tout le temps que son
+    écran est montré.
   - « Clôturer » : la diffusion s'arrête et les conversations sont
     effacées.
 
@@ -211,7 +216,7 @@ ne l'est pas.
   - Le journal d'audit consigne les séances, les restrictions, les
     paquets d'installation et les mises à jour ; « Exporter… » l'enregistre
     pour un tableur.
-  Pour l'essayer : des postes en 0.5 ou 0.6 et cette console. Ils
+  Pour l'essayer : des postes en 0.5 à 0.8 et cette console. Ils
   passent en {VERSION} d'eux-mêmes, hors séance.
 
   Plusieurs consoles (une seule porte le relais, celle qui a créé
@@ -247,15 +252,37 @@ ne l'est pas.
   - Pare-feu : seule la console qui porte le relais reçoit des
     connexions ; les autres n'ont rien à ouvrir.
 
+  Plusieurs consoles sur une séance :
+  - Une séance ouverte sur la première console : la seconde, dans la
+    même salle, lit « Séance de M. Durand en cours dans cette salle. »
+    et « Se joindre à la séance ». Les postes nomment alors la seconde
+    console dans leur indicateur (« …, avec Mme Martin, jusqu'à … ») ;
+    la première dit « avec Mme Martin » dans sa barre.
+  - La console jointe voit la séance comme la première : postes,
+    restrictions, TP, sondage, demandes d'aide, conversations. Avec le
+    rôle enseignant, elle envoie des messages, écrit aux élèves et
+    marque une demande d'aide comme traitée ; l'élève lit son nom sous
+    ce qu'elle écrit. Restrictions, TP, fichiers, sondages, diffusion,
+    prolongation et clôture restent à la première console.
+  - « Afficher les écrans » et « Voir en grand » sur la console jointe
+    ne changent rien sur la première.
+  - Fermer la première console : la séance continue sur les postes, la
+    console jointe le dit ; relancer la première : la console jointe s'y
+    retrouve seule. « Quitter la séance » la retire.
+  - Le journal d'audit de la première console consigne les arrivées et
+    départs des consoles jointes.
+
 
 4. Limites connues de cette version
 -----------------------------------
 
   - Postes de salle seulement (pas de poste personnel, pas de noms
     d'élèves) ; vue plan seulement.
-  - Plusieurs consoles ne partagent pas encore une même séance. La
-    console qui porte le relais doit rester ouverte pour que les autres
-    voient les postes et modifient les plans. Les consoles ne se mettent pas encore à jour
+  - La console qui porte le relais doit rester ouverte pour que les
+    autres voient les postes et modifient les plans. Si la console qui a
+    ouvert une séance se ferme, aucune autre ne peut la reprendre ni la
+    clôturer : elle se termine d'elle-même à l'heure prévue, ou au retour
+    de cette console. Les consoles ne se mettent pas encore à jour
     elles-mêmes : on installe la nouvelle à la main sur chacune.
   - Retirer une console qui a reçu le rôle établissement ne lui reprend
     pas la clé d'établissement.

@@ -12,6 +12,7 @@
   import Icon from '$shared/Icon.svelte';
   import { hhmm, duration } from '$shared/time';
   import { markdown } from '$shared/markdown';
+  import { andList } from '$shared/text';
   import type { PanelView } from '$shared/bindings/PanelView';
   import type { PanelRendu } from '$shared/bindings/PanelRendu';
   import PollQuestion from './PollQuestion.svelte';
@@ -195,12 +196,14 @@
               {#if l.message}<span class="tag">Message</span>{:else if l.all}<span class="tag">À toute la classe</span>{/if}
               {l.text}
               {#if l.file}<button type="button" class="link" onclick={() => openFile(l.file!.id)}><Icon name="file" size={13} />Ouvrir « {l.file.name} »</button>{/if}
-              <small>{l.teacher ? c.teacher : 'Vous'} · {hhmm(l.at_ms)}{!l.teacher && !l.sent ? ' · envoi en attente' : ''}</small>
+              <small>{l.teacher ? (l.author ?? c.teacher) : 'Vous'} · {hhmm(l.at_ms)}{!l.teacher && !l.sent ? ' · envoi en attente' : ''}</small>
             </div>
           {:else}
-            <p class="note">Écrivez à {c.teacher} : lui seul lit ce que vous écrivez ici.</p>
+            {#if !c.with.length}<p class="note">Écrivez à {c.teacher} : lui seul lit ce que vous écrivez ici.</p>{/if}
           {/each}
         </div>
+        <!-- Les consoles jointes lisent aussi la conversation (MULTI-9). -->
+        {#if c.with.length}<p class="note">{andList([c.teacher, ...c.with])} lisent ce que vous écrivez ici.</p>{/if}
         <form class="inrow" onsubmit={say}>
           <input bind:value={text} maxlength={c.max_chars} autocomplete="off" aria-label={`Message à ${c.teacher}`} placeholder={`Écrire à ${c.teacher}…`} />
           <button class="btn" disabled={!text.trim()}>Envoyer</button>
