@@ -1,0 +1,234 @@
+# Liste de référence du repérage des jeux (SPEC.md, CLASS-5 ; IMPL.md, 5.2).
+#
+# Livrée dans l'agent, elle change avec ses mises à jour. Une entrée par
+# ligne, sous l'une des rubriques ; ce qui suit « # » est un commentaire.
+#
+# [programmes] Nom d'exécutable (sans « .exe ») ou nom d'application, comparé
+#              comme une application interdite (APP-2) : « steam » désigne
+#              steam.exe et l'application « Steam ».
+# [titres]     Mot ou expression cherché en mots entiers, sans tenir compte des
+#              majuscules ni de la ponctuation, dans le titre de la fenêtre au
+#              premier plan : « agar.io » trouve « Agar.io - Mozilla Firefox ».
+# [sites]      Domaine, qui couvre ses sous-domaines.
+# [exceptions] Expression qui, dans un titre ou un nom d'application, écarte
+#              le repérage : « minecraft education » n'est pas un jeu.
+#
+# Ne pas y mettre ce qui sert aussi en classe : java/javaw (Minecraft Java,
+# mais aussi bien des logiciels), « origin » (le logiciel de graphes),
+# « rust » (le langage), « clicker » (les boîtiers de vote), « lagged » (en
+# statistiques), les échecs.
+
+[programmes]
+robloxplayerbeta
+steam
+steamwebhelper
+epicgameslauncher
+battle.net
+riotclientservices
+riotclientux
+leagueclient
+leagueclientux
+league of legends
+valorant
+valorant-win64-shipping
+fortniteclient-win64-shipping
+minecraftlauncher
+minecraft-launcher
+minecraft.windows
+prismlauncher
+multimc
+tlauncher
+cs2
+csgo
+dota2
+overwatch
+r5apex
+gta5
+gtavlauncher
+rocketleague
+among us
+genshinimpact
+fallguys_client
+eadesktop
+ubisoftconnect
+upc
+goggalaxy
+heroic
+lutris
+itch
+osu!
+tombraider
+deadisland-win64-shipping
+eldenring
+terraria
+stardew valley
+
+[titres]
+# Jeux
+roblox
+minecraft
+fortnite
+league of legends
+valorant
+counter-strike
+call of duty
+rocket league
+among us
+fall guys
+genshin impact
+apex legends
+overwatch
+grand theft auto
+gta v
+the sims
+les sims
+world of warcraft
+hearthstone
+brawl stars
+clash royale
+clash of clans
+geometry dash
+subway surfers
+temple run
+cookie clicker
+clicker heroes
+stimulation clicker
+granny
+drive mad
+moto x3m
+retro bowl
+bitlife
+smash karts
+shell shockers
+krunker
+tomb raider
+dead island
+elden ring
+cyberpunk 2077
+baldur's gate
+hollow knight
+terraria
+stardew valley
+valheim
+palworld
+lethal company
+five nights at freddy's
+fnaf
+undertale
+osu!
+# Jeux .io
+agar.io
+slither.io
+krunker.io
+diep.io
+paper.io
+hole.io
+surviv.io
+zombsroyale.io
+moomoo.io
+skribbl.io
+shellshock.io
+bonk.io
+smashkarts.io
+venge.io
+ev.io
+deeeep.io
+starve.io
+taming.io
+yohoho.io
+superhex.io
+snake.io
+wormate.io
+1v1.lol
+# Portails et plateformes
+poki
+crazygames
+crazy games
+y8
+miniclip
+friv
+coolmath games
+coolmathgames
+kongregate
+armor games
+jeux.fr
+jeuxjeuxjeux
+gameflare
+kizi
+silvergames
+itch.io
+now.gg
+geforce now
+xbox cloud gaming
+unblocked games
+steam
+epic games
+# Tournures des titres de jeux en ligne
+jouez en ligne
+jouer en ligne
+jeux en ligne
+jeu en ligne
+jeux gratuits
+jeu gratuit
+play online
+free online game
+online games
+gameplay
+
+[sites]
+poki.com
+poki.fr
+crazygames.com
+crazygames.fr
+y8.com
+miniclip.com
+friv.com
+coolmathgames.com
+kongregate.com
+armorgames.com
+jeux.fr
+jeuxjeuxjeux.fr
+gameflare.com
+kizi.com
+lagged.com
+silvergames.com
+itch.io
+now.gg
+geforcenow.com
+roblox.com
+epicgames.com
+steampowered.com
+steamcommunity.com
+battle.net
+blizzard.com
+riotgames.com
+leagueoflegends.com
+agar.io
+slither.io
+krunker.io
+diep.io
+paper-io.com
+hole-io.com
+surviv.io
+zombsroyale.io
+moomoo.io
+skribbl.io
+shellshock.io
+bonk.io
+1v1.lol
+smashkarts.io
+venge.io
+ev.io
+deeeep.io
+starve.io
+taming.io
+yohoho.io
+superhex.io
+snake.io
+wormate.io
+
+[exceptions]
+minecraft education
+education edition
+wikipédia
+wikipedia

@@ -3,7 +3,8 @@
   // sélection, l'action porte sur toute la salle, et la barre le dit. Les
   // actions courantes sont visibles (pause, message, fichier, TP,
   // sondage), les autres sous « Plus », dont la diffusion de l'écran de
-  // l'enseignant (DIFF-1). Un seul poste sélectionné : « Voir en grand »
+  // l'enseignant (DIFF-1) et le repérage des jeux de la séance (CLASS-9).
+  // Un seul poste sélectionné : « Voir en grand »
   // (FOCUS-3), d'où son écran se montre à la classe (FOCUS-4). Une console
   // jointe à la séance d'une autre n'a que le message, si elle a le rôle
   // enseignant, la vue en grand et l'identification (MULTI-8).
@@ -56,6 +57,12 @@
   function identify() {
     ui.pop = null;
     call('identify', { members: [...selection] });
+  }
+
+  /** Couper ou rétablir le repérage des jeux de la séance (CLASS-9). */
+  function toggleGames() {
+    ui.pop = null;
+    if (session) call('set_session_games', { on: !session.games });
   }
 </script>
 
@@ -122,6 +129,11 @@
         <button class="opt" role="menuitem" onclick={castMine}>
           <Icon name="cast" /><span>{cast && cast.source === null ? 'Arrêter la diffusion' : 'Diffuser mon écran'}<small>{cast && cast.source === null ? 'La fenêtre disparaît chez les élèves' : `Vers ${scope} ; une zone se trace ensuite sur l'aperçu`}</small></span>
         </button>
+        {#if ui.view!.config.games}
+          <button class="opt" role="menuitem" onclick={toggleGames}>
+            <Icon name="game" /><span>{session.games ? 'Ne plus repérer les jeux' : 'Repérer les jeux'}<small>{session.games ? 'Pour cette séance : les tuiles ne signalent plus les jeux ouverts' : 'Pour cette séance : signaler sur les tuiles les postes où un jeu semble ouvert'}</small></span>
+          </button>
+        {/if}
         <button class="opt" role="menuitem" onclick={() => (ui.pop = 'exam')}>
           <Icon name="exam" /><span>{session.exam ? 'Mode examen…' : 'Passer en mode examen…'}<small>Pour toute la salle : sites autorisés seulement, heure de fin</small></span>
         </button>

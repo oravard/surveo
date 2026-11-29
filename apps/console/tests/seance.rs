@@ -22,7 +22,7 @@ use surveo_console::{now_ms, DEFAULT_DURATION_MS};
 use surveo_identity::{new_member_id, random_id, Identity};
 use surveo_platform::proxy::MemoryProxy;
 use surveo_console::library::{Model, PollModel};
-use surveo_protocol::{decode_console_frame, BinKind, Overrun, ScreenState, ShareState, Step, ToConsole, WebPolicy, WebState, FOCUS_LEASE_MS, FOCUS_RENEW_MS};
+use surveo_protocol::{decode_console_frame, BinKind, GameBasis, GameLevel, Overrun, ScreenState, ShareState, Step, ToConsole, WebPolicy, WebState, FOCUS_LEASE_MS, FOCUS_RENEW_MS};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use surveo_relay_core::{Frame, Relay, RelayConfig};
 
@@ -208,7 +208,9 @@ async fn minimal_session_from_station_to_console() {
     c.read_to_string(&mut answer).await.unwrap();
     assert!(answer.starts_with("HTTP/1.1 403"));
     until("élève prévenu", || ui.notices.lock().unwrap().iter().any(|n| n == "jeux.example n'est pas accessible pendant la séance de Mme Martin.")).await;
-    assert_eq!(ui.restrictions.lock().unwrap().items, ["Web : seuls quelques sites sont ouverts"]);
+    // Le repérage des jeux, actif par défaut, est dit à l'élève (CLASS-11).
+    let spotting = "Les jeux ouverts sont signalés à l'enseignant.";
+    assert_eq!(ui.restrictions.lock().unwrap().items, ["Web : seuls quelques sites sont ouverts", spotting]);
 
     // L'élève coupe le filtrage : la console le signale (MODE-3).
     *proxy.value.lock().unwrap() = "direct".into();
@@ -232,15 +234,35 @@ async fn minimal_session_from_station_to_console() {
     engine.lock().unwrap().list_apps(&member).unwrap();
     until("applications reçues", || view(&engine).room.unwrap().stations[0].apps.is_some()).await;
 
+    // Repérage des jeux (CLASS-5 à CLASS-9) : un jeu ouvert paraît sur la
+    // tuile, comme possible ; l'enseignant le coupe pour sa séance, puis le
+    // rétablit.
+    let spotted = || view(&engine).room.unwrap().stations[0].game.clone();
+    let says = |line: &str| ui.restrictions.lock().unwrap().items.iter().any(|i| i == line);
+    let roblox = tmp.join("robloxplayerbeta");
+    std::fs::copy("/bin/sleep", &roblox).unwrap();
+    let out = std::process::Command::new("sh").arg("-c").arg(format!("'{}' 120 >/dev/null 2>&1 & echo $!", roblox.display())).output().unwrap();
+    let roblox_pid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    until("jeu repéré", || spotted().is_some_and(|g| g.basis == GameBasis::App && g.level == GameLevel::Possible && g.app.is_some())).await;
+    engine.lock().unwrap().set_session_games(false, now_ms()).unwrap();
+    until("repérage coupé", || spotted().is_none() && !says(spotting)).await;
+    engine.lock().unwrap().set_session_games(true, now_ms()).unwrap();
+    until("jeu repéré de nouveau", || spotted().is_some() && says(spotting)).await;
+
     // Mode examen (EXAM-1 à EXAM-3) : l'élève le voit avec son heure de
     // fin ; sa liste d'autorisation remplace le filtrage, puis le rend.
+    // Aucun repérage des jeux pendant l'examen (CLASS-10).
     let exam_end = now_ms() + 20 * 60_000;
     engine.lock().unwrap().set_exam(Some((exam_end, vec!["moodle.example".into()])), now_ms()).unwrap();
     until("examen affiché", || ui.restrictions.lock().unwrap().exam_ends_at_ms.is_some_and(|t| t.abs_diff(exam_end) < 5_000)).await;
     assert_eq!(ui.restrictions.lock().unwrap().items[0], "Web : seuls les sites de l'examen sont ouverts");
+    until("pas de repérage en examen", || spotted().is_none()).await;
+    assert!(!says(spotting));
     engine.lock().unwrap().set_exam(None, now_ms()).unwrap();
     until("examen levé", || ui.restrictions.lock().unwrap().exam_ends_at_ms.is_none()).await;
     assert_eq!(ui.restrictions.lock().unwrap().items[0], "Web : seuls quelques sites sont ouverts");
+    until("repérage repris après l'examen", || spotted().is_some()).await;
+    std::process::Command::new("kill").arg(&roblox_pid).status().unwrap();
 
     // TP de trois étapes avec un fichier joint (critères 1 et 3 du chap. 3).
     let sujet: Vec<u8> = (0..600_000u32).map(|i| (i % 251) as u8).collect();

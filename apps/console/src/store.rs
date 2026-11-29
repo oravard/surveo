@@ -307,6 +307,9 @@ pub struct Session {
     pub end_ms: u64,
     /// L'enseignant affiche les écrans (AFF-4).
     pub screens: bool,
+    /// L'enseignant a coupé le repérage des jeux pour la séance (CLASS-9).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub games_off: bool,
     /// Postes entrés dans la séance, pour le récapitulatif de clôture
     /// (RESTR-5).
     pub members: BTreeSet<MemberId>,

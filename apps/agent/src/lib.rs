@@ -7,6 +7,7 @@
 //! - [`restrict`] : restrictions de la séance (SPEC.md, chap. 2), dont le
 //!   filtrage web par le proxy local [`webfilter`] ;
 //! - [`peda`] : TP, fichiers reçus, rendus et sondage (SPEC.md, chap. 3) ;
+//! - [`games`] : repérage des jeux (SPEC.md, 5.3) ;
 //! - [`comm`] : messages, conversation, demande d'aide et diffusion
 //!   d'écran (SPEC.md, chap. 4) ;
 //! - [`update`] : mise à jour signée, reçue par le relais (SPEC.md, 7.6),
@@ -17,6 +18,7 @@
 
 pub mod comm;
 pub mod core;
+pub mod games;
 pub mod peda;
 pub mod restrict;
 pub mod setup;

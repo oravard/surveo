@@ -977,6 +977,59 @@ fonctionne sans IA.
   seulement s'ils ne touchent pas à des données sensibles ;
   l'établissement peut les désactiver.
 
+**Repérage des jeux**
+
+- **CLASS-5** — Le premier classifieur d'activité est le **repérage des
+  jeux** : il signale sur la tuile d'un poste (AFF-2) qu'un jeu semble
+  ouvert. Il se fonde sur :
+  - la fenêtre au premier plan, son titre et son application, sous
+    Windows et sous X11 (sous Wayland, le système ne la fait pas
+    connaître) ;
+  - les applications ouvertes de la session (APP-1) ;
+  - les sites ouverts, que voit le filtrage web quand il est en place
+    (WEB-1).
+
+  Il les compare à une **liste de référence** de jeux, livrée et mise à
+  jour avec l'agent : programmes de jeux, noms de jeux, portails et sites
+  de jeux en ligne, tournures de leurs titres (« Jouez en ligne »). Il ne
+  lit ni le clavier ni l'image de l'écran.
+- **CLASS-6** — L'indication a deux degrés : **probable** quand le jeu
+  est au premier plan ; **possible** quand un jeu est seulement ouvert,
+  ou repéré par un site, ou quand le premier plan n'est pas connu.
+- **CLASS-7** — La tuile porte une pastille « Jeu ? », sans
+  notification. Son infobulle dit sur quoi elle porte (IA-5) :
+
+  > Jeu probable, au premier plan dans {application}.
+
+  > Jeu possible : {application} est ouverte.
+
+  > Jeu possible : un site de jeux est ouvert.
+
+  Le poste ne transmet que le degré, la nature de l'indice et le nom de
+  l'application, que l'enseignant voit déjà (APP-1) : ni titre de
+  fenêtre, ni adresse de site (CLASS-2). Les consoles jointes à la séance
+  voient la même indication (MULTI-7).
+- **CLASS-8** — L'indication reste affichée tant que le jeu est repéré,
+  et 30 secondes encore après, pour ne pas clignoter quand l'élève passe
+  d'une fenêtre à l'autre. Elle disparaît à la fin de la séance.
+- **CLASS-9** — Le repérage est actif par défaut (CLASS-4). Le rôle
+  établissement le désactive pour tout l'établissement, dans
+  Administrer ; le réglage fait partie de la configuration de
+  l'établissement (RECONF-6) et entre au journal d'audit (RECONF-5).
+  L'enseignant responsable de la séance le coupe ou le rétablit pour sa
+  séance, depuis « Plus » :
+
+  > Ne plus repérer les jeux
+
+  > Repérer les jeux
+
+  Désactivé, l'agent n'analyse rien et les pastilles disparaissent.
+- **CLASS-10** — Pendant un examen, aucun repérage n'a lieu (IA-4).
+- **CLASS-11** — Tant que le repérage est actif, l'indicateur de séance
+  le dit à l'élève (IA-5, MAIT-1) :
+
+  > Les jeux ouverts sont signalés à l'enseignant.
+
 ### 5.4 Détection de harcèlement et de détresse
 
 - **SENS-1** — La détection de harcèlement et de détresse est un
@@ -1046,7 +1099,8 @@ fonctionne sans IA.
   harcèlement et de détresse ne s'applique pas (cohérent avec
   « observer et signaler seulement », chapitre 1). Les fonctions
   génératives d'aide pédagogique restent disponibles comme au chapitre
-  3.
+  3. Le repérage des jeux (CLASS-5) s'y applique comme sur un poste de
+  salle : il observe et signale seulement.
 
 ### 5.8 Critères d'acceptation
 
@@ -1065,6 +1119,14 @@ fonctionne sans IA.
 7. Aucune clé de fournisseur d'IA n'est présente sur un poste élève.
 8. Sans Internet, les fonctions génératives sont indisponibles si aucun
    fournisseur local n'est configuré, mais le reste de Surveo marche.
+9. Un jeu ouvert au premier plan sous Windows ou X11 (Roblox, un jeu de
+   Poki dans le navigateur) fait paraître « Jeu ? » sur la tuile en
+   moins de 10 secondes, avec le degré « probable » ; ni le titre de la
+   fenêtre ni l'adresse du site ne quittent le poste.
+10. Désactivé par l'établissement ou pour la séance, le repérage cesse
+    sur les postes, leurs pastilles disparaissent, et l'indicateur de
+    séance ne l'annonce plus.
+11. En mode examen, aucune pastille « Jeu ? » ne paraît.
 
 ### 5.9 Décisions
 
@@ -1095,6 +1157,24 @@ fonctionne sans IA.
   relais quand l'établissement active le module, et n'est chargé que
   tant que le module est actif (SENS-2).
 
+29 novembre 2026, à l'étape 11 (IMPL.md, 5.2), choix de l'utilisateur :
+
+- Le chapitre est réalisé en trois tranches : le repérage des jeux,
+  puis le module de harcèlement et de détresse, puis l'IA générative.
+- Le repérage des jeux se fonde sur la fenêtre au premier plan, les
+  applications ouvertes et les sites vus par le filtrage, et non sur le
+  clavier : l'ancien classifieur comptait les frappes par un hook
+  clavier global, impossible sous Wayland et typique d'un enregistreur
+  de frappe (5.10).
+- Ces éléments sont comparés à une liste de référence, et non à
+  l'ancien modèle de titres de fenêtres : appris sur des titres
+  synthétiques, celui-ci ne reconnaissait sur 287 titres réels que 31
+  jeux sur 43, ceux de son générateur, et aucun jeu par navigateur
+  (IMPL.md, 5.2).
+- Une pastille discrète sur la tuile, sans notification.
+- L'établissement désactive le repérage pour tous ; l'enseignant le
+  coupe pour sa séance.
+
 ### 5.10 Questions ouvertes
 
 - Un antivirus peut signaler un agent qui lit le clavier : vérifié tôt
@@ -1114,6 +1194,11 @@ fonctionne sans IA.
 - Faut-il journaliser le fait qu'une alerte sensible a été émise (sans
   son contenu), pour la traçabilité, ou ne rien garder du tout
   (chapitre 8) ?
+- Un modèle appris de la nature de l'application au premier plan
+  (CLASS-1) demande un corpus de vrais titres de fenêtres ; comment le
+  constituer, puisque les titres ne quittent pas le poste (CLASS-2) ?
+- Sous Wayland, le premier plan n'est pas connu : le repérage n'y donne
+  que le degré « possible » (CLASS-6).
 
 ---
 

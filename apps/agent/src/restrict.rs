@@ -123,6 +123,9 @@ pub struct Restrictor {
     closing: HashMap<u32, Instant>,
     /// Dernière notification de fermeture de chaque programme.
     notified: HashMap<String, Instant>,
+    /// La séance demande le repérage des jeux (CLASS-9) ; l'indicateur le
+    /// dit tant qu'il a lieu (CLASS-11).
+    games: bool,
     view: RestrictionsView,
 }
 
@@ -145,6 +148,7 @@ impl Restrictor {
             web_state: WebState::Off,
             closing: HashMap::new(),
             notified: HashMap::new(),
+            games: false,
             view: RestrictionsView::default(),
         }
     }
@@ -171,8 +175,30 @@ impl Restrictor {
         errors
     }
 
+    /// La séance demande, ou non, le repérage des jeux (CLASS-9).
+    pub fn set_games(&mut self, on: bool) {
+        if on != self.games {
+            self.games = on;
+            let exam_end = self.view.exam_ends_at_ms;
+            self.show(exam_end);
+        }
+    }
+
+    /// Le repérage des jeux a lieu : la séance le demande et le poste
+    /// n'est pas en examen (CLASS-10).
+    pub fn games_active(&self) -> bool {
+        self.games && self.wanted.exam.is_none()
+    }
+
+    /// Sites ouverts, que voit le filtrage web quand il est en place
+    /// (CLASS-5).
+    pub fn open_sites(&self) -> Vec<String> {
+        self.web.as_ref().map(|f| f.open_sites(crate::games::SITE_LINGER)).unwrap_or_default()
+    }
+
     /// Lève tout : fin de la séance, ou démarrage (RESTR-1, RESTR-3).
     pub fn clear(&mut self) {
+        self.games = false;
         self.wanted = Restrictions::default();
         self.exam_deadline = None;
         for e in self.sync() {
@@ -351,6 +377,9 @@ impl Restrictor {
         if !self.wanted.banned_apps.is_empty() {
             items.push(format!("Applications interdites : {}", self.wanted.banned_apps.join(", ")));
         }
+        if self.games_active() {
+            items.push("Les jeux ouverts sont signalés à l'enseignant.".into());
+        }
         let exam_ends_at_ms = match (self.wanted.exam.is_some(), exam_end) {
             (true, Some(t)) => Some(t),
             (true, None) => self.view.exam_ends_at_ms,
@@ -507,5 +536,26 @@ mod tests {
         assert_eq!(*ui.view.lock().unwrap(), RestrictionsView { exam_ends_at_ms: None, items: vec!["Web : certains sites sont bloqués".into()] });
         r.clear();
         assert_eq!(*ui.pause.lock().unwrap(), None);
+    }
+
+    /// L'indicateur dit le repérage des jeux tant qu'il a lieu, et jamais
+    /// pendant un examen (CLASS-10, CLASS-11).
+    #[tokio::test]
+    async fn the_indicator_tells_about_game_spotting_outside_exams() {
+        let (mut r, ui, _, _) = restrictor();
+        let line = "Les jeux ouverts sont signalés à l'enseignant.".to_string();
+        r.set_games(true);
+        assert!(r.games_active());
+        assert_eq!(ui.view.lock().unwrap().items, [line.clone()]);
+        r.apply(Restrictions { exam: Some(Exam { remaining_ms: 0, sites: vec![] }), ..Default::default() });
+        assert!(!r.games_active());
+        assert!(!ui.view.lock().unwrap().items.contains(&line));
+        r.tick();
+        assert_eq!(ui.view.lock().unwrap().items, [line]);
+        r.set_games(false);
+        assert!(ui.view.lock().unwrap().items.is_empty());
+        r.set_games(true);
+        r.clear();
+        assert!(!r.games_active() && ui.view.lock().unwrap().items.is_empty());
     }
 }

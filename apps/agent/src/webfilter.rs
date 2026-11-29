@@ -10,9 +10,14 @@
 //! pose dans le réglage de l'utilisateur : « proxy local, sinon connexion
 //! directe ». Si l'agent s'arrête, le script devient injoignable et le
 //! navigateur se connecte directement (MODE-5).
+//!
+//! Il tient enfin la liste des sites ouverts, pour le repérage des jeux
+//! (SPEC.md, CLASS-5) : elle ne sort pas du poste.
 
 use anyhow::{bail, Result};
-use std::sync::{Arc, RwLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 use surveo_protocol::WebPolicy;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -25,6 +30,31 @@ struct Shared {
     teacher: String,
     on_blocked: OnBlocked,
     port: u16,
+    /// Sites ouverts : connexions en cours, et fin de la dernière.
+    open: Mutex<HashMap<String, (usize, Instant)>>,
+}
+
+/// Connexion en cours vers un site, comptée tant qu'elle vit.
+struct Opened<'a> {
+    shared: &'a Shared,
+    host: String,
+}
+
+impl<'a> Opened<'a> {
+    fn new(shared: &'a Shared, host: &str) -> Self {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        shared.open.lock().unwrap().entry(host.clone()).or_insert((0, Instant::now())).0 += 1;
+        Opened { shared, host }
+    }
+}
+
+impl Drop for Opened<'_> {
+    fn drop(&mut self) {
+        if let Some(e) = self.shared.open.lock().unwrap().get_mut(&self.host) {
+            e.0 -= 1;
+            e.1 = Instant::now();
+        }
+    }
 }
 
 /// Proxy en fonctionnement ; il s'arrête quand on le lâche.
@@ -40,7 +70,7 @@ impl WebFilter {
         std.set_nonblocking(true)?;
         let port = std.local_addr()?.port();
         let listener = TcpListener::from_std(std)?;
-        let shared = Arc::new(Shared { policy: RwLock::new(policy), teacher: teacher.into(), on_blocked, port });
+        let shared = Arc::new(Shared { policy: RwLock::new(policy), teacher: teacher.into(), on_blocked, port, open: Mutex::new(HashMap::new()) });
         let task = tokio::spawn(serve(listener, shared.clone()));
         Ok(Self { shared, task })
     }
@@ -56,6 +86,16 @@ impl WebFilter {
     /// Adresse du script de configuration automatique.
     pub fn pac_url(&self) -> String {
         format!("http://127.0.0.1:{}/proxy.pac", self.shared.port)
+    }
+
+    /// Sites ouverts : une connexion est en cours, ou la dernière s'est
+    /// fermée il y a moins de `linger`.
+    pub fn open_sites(&self, linger: Duration) -> Vec<String> {
+        let mut open = self.shared.open.lock().unwrap();
+        open.retain(|_, (n, t)| *n > 0 || t.elapsed() < linger);
+        let mut v: Vec<String> = open.keys().cloned().collect();
+        v.sort();
+        v
     }
 }
 
@@ -154,6 +194,7 @@ async fn handle(mut client: TcpStream, shared: &Shared) -> Result<()> {
         if !allowed(host) {
             return refuse(client, host.to_string()).await;
         }
+        let _open = Opened::new(shared, host);
         let mut upstream = TcpStream::connect((host, port)).await?;
         client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
         upstream.write_all(&buf[head_end..]).await?;
@@ -171,6 +212,7 @@ async fn handle(mut client: TcpStream, shared: &Shared) -> Result<()> {
     if !allowed(host) {
         return refuse(client, host.to_string()).await;
     }
+    let _open = Opened::new(shared, host);
     let mut upstream = TcpStream::connect((host, port)).await?;
     let mut out = format!("{method} {path} {version}\r\n");
     for line in head.lines().skip(1) {
@@ -220,6 +262,26 @@ mod tests {
         let blocked = ask(f.port(), "CONNECT education.gouv.fr:443 HTTP/1.1\r\n\r\n").await;
         assert!(blocked.starts_with("HTTP/1.1 403"));
         assert_eq!(*seen.lock().unwrap(), ["www.jeux.example", "jeux.example", "education.gouv.fr"]);
+    }
+
+    /// Les sites ouverts sont tenus pour le repérage des jeux (CLASS-5) :
+    /// tant qu'une connexion vit, puis un temps après.
+    #[tokio::test]
+    async fn open_sites_are_tracked() {
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = site.local_addr().unwrap().port();
+        let f = WebFilter::start(WebPolicy::Block { sites: vec![] }, "M. Durand", Arc::new(|_| {})).unwrap();
+        let mut s = TcpStream::connect(("127.0.0.1", f.port())).await.unwrap();
+        s.write_all(format!("CONNECT localhost.:{port} HTTP/1.1\r\n\r\n").as_bytes()).await.unwrap();
+        let (_up, _) = site.accept().await.unwrap();
+        let mut ok = [0u8; 12];
+        s.read_exact(&mut ok).await.unwrap();
+        assert_eq!(f.open_sites(Duration::ZERO), ["localhost"]);
+        drop(s);
+        drop(_up);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(f.open_sites(Duration::from_secs(60)), ["localhost"]);
+        assert!(f.open_sites(Duration::ZERO).is_empty());
     }
 
     #[test]

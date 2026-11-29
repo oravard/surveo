@@ -17,6 +17,11 @@ export type SessionView = { id: string, room_id: string, room_name: string, teac
  */
 max_end_ms: number, margin_ms: number, screens_on: boolean, 
 /**
+ * L'enseignant n'a pas coupé le repérage des jeux pour la séance
+ * (CLASS-9).
+ */
+games: boolean, 
+/**
  * Restrictions posées sur toute la salle (SEL-2).
  */
 pause_all: string | null, web_all: WebPolicy | null, apps_all: Array<string>, exam: ExamView | null, 

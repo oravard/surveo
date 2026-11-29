@@ -3,7 +3,8 @@
   // les rôles de la console (ROLE-3). Technicien : postes de la salle,
   // déploiement et mises à jour (7.2, 7.6). Établissement : consoles de
   // l'établissement, appairage et retrait (6.5), leur version et leur
-  // mise à jour (MAJ-12), journal d'audit (6.7, AUDITC-3).
+  // mise à jour (MAJ-12), repérage des jeux (CLASS-9), journal d'audit
+  // (6.7, AUDITC-3).
   import { save } from '@tauri-apps/plugin-dialog';
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
@@ -65,6 +66,10 @@
     if (await call('export_audit', { path })) toast({ text: "Journal d'audit exporté", detail: path, warning: false }, 9000);
   }
 
+  function setGames(on: boolean) {
+    if (view.config.games !== on) call('set_etab_games', { on });
+  }
+
   function setAuto(auto: boolean) {
     if (upd && upd.auto !== auto) call('set_update_auto', { auto });
   }
@@ -85,10 +90,10 @@
         {view.setup?.hosts_relay ? 'Elle porte le relais de l’établissement.' : 'Elle se joint au relais d’une autre console.'}
         {holdsKey ? 'Elle détient la clé d’établissement.' : ''}
       </p>
-      <!-- Configuration de l'établissement : salles, plans, listes communes (RECONF-6). -->
+      <!-- Configuration de l'établissement : salles, plans, listes communes, repérage des jeux (RECONF-6, CLASS-9). -->
       <p class="note">
         {#if view.config.held_here}
-          Elle tient la configuration de l’établissement (salles, plans, listes communes), version <span class="mono">{view.config.serial}</span>.
+          Elle tient la configuration de l’établissement (salles, plans, listes communes, repérage des jeux), version <span class="mono">{view.config.serial}</span>.
         {:else if view.config.serial}
           Configuration de l’établissement reçue du relais, version <span class="mono">{view.config.serial}</span>.
         {:else}
@@ -217,6 +222,23 @@
       </section>
     {/if}
 
+    {#if etab}
+      <section class="card">
+        <h3><Icon name="game" size={16} />Repérage des jeux<span class="role">Établissement</span></h3>
+        <p>Pendant les séances, les tuiles signalent les postes où un jeu semble ouvert, d'après la fenêtre au premier plan, les applications ouvertes et les sites vus par le filtrage.</p>
+        <div class="choices" role="radiogroup" aria-label="Repérage des jeux">
+          <label class="radio">
+            <input type="radio" name="jeux" checked={view.config.games} onchange={() => setGames(true)} />
+            <span>Actif<small>Chaque enseignant peut le couper pour sa séance. Il n'a jamais lieu pendant un examen.</small></span>
+          </label>
+          <label class="radio">
+            <input type="radio" name="jeux" checked={!view.config.games} onchange={() => setGames(false)} />
+            <span>Désactivé<small>Les postes n'analysent rien, dans aucune salle.</small></span>
+          </label>
+        </div>
+        <p class="note">Seule une indication sort du poste, avec le nom de l'application : jamais le titre d'une fenêtre ni l'adresse d'un site. L'élève voit que le repérage a lieu.</p>
+      </section>
+    {/if}
     {#if etab && view.audit}
       <section class="card wide">
         <h3><Icon name="list" size={16} />Journal d'audit<span class="role">Établissement</span></h3>

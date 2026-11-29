@@ -18,8 +18,9 @@ collect files, communicate with students, and take control when needed.
 > full size), updates of the student computers and of the other
 > consoles through the console that hosts the relay, signed by the
 > project, pairing further consoles with a code, rooms, layouts and
-> common lists shared by every console of the school, and several
-> consoles joined to one session.
+> common lists shared by every console of the school, several
+> consoles joined to one session, and spotting games on the student
+> computers, where nothing but a hint leaves the computer.
 
 ## Principles
 

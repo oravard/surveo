@@ -535,7 +535,7 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let (changes, _) = mpsc::channel(4);
         let mut c = Comm::new(ui.clone(), kind, tx, changes);
-        c.begin(&SessionInfo { id: "s1".into(), room: None, teacher: "M. Durand".into(), remaining_ms: 3_600_000, margin_ms: 600_000, with: vec![] });
+        c.begin(&SessionInfo { id: "s1".into(), room: None, teacher: "M. Durand".into(), remaining_ms: 3_600_000, margin_ms: 600_000, with: vec![], games: false });
         (c, ui, rx)
     }
 
@@ -601,7 +601,7 @@ mod tests {
     #[test]
     fn the_student_knows_who_joined_and_who_wrote() {
         let (mut c, ui, _) = rig(PosteKind::Salle);
-        let info = SessionInfo { id: "s1".into(), room: None, teacher: "M. Durand".into(), remaining_ms: 3_600_000, margin_ms: 600_000, with: vec!["Mme Martin".into()] };
+        let info = SessionInfo { id: "s1".into(), room: None, teacher: "M. Durand".into(), remaining_ms: 3_600_000, margin_ms: 600_000, with: vec!["Mme Martin".into()], games: false };
         c.say("Bonjour", T0).unwrap();
         c.begin(&info);
         assert_eq!((c.view().with, c.view().lines.len()), (vec!["Mme Martin".to_string()], 1), "même séance : la conversation reste");

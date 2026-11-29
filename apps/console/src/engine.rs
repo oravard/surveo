@@ -22,6 +22,7 @@
 mod comm;
 mod config;
 mod consoles;
+mod games;
 mod multi;
 mod peda;
 mod selfupdate;
@@ -78,6 +79,8 @@ struct Online {
     help: Option<String>,
     /// Partage de son écran, s'il est diffusé (DIFF-3, DIFF-4).
     share: ShareState,
+    /// Jeu repéré sur le poste (CLASS-5).
+    game: Option<GameHint>,
 }
 
 /// Action envoyée à plusieurs postes, en attente de leurs réponses
@@ -158,8 +161,10 @@ pub struct Engine {
     rooms: Vec<Room>,
     /// Listes communes de l'établissement (RECONF-8).
     common: Lists,
-    /// Configuration signée la plus récente, d'où viennent `rooms` et
-    /// `common`.
+    /// Repérage des jeux désactivé pour l'établissement (CLASS-9).
+    games_off: bool,
+    /// Configuration signée la plus récente, d'où viennent `rooms`,
+    /// `common` et `games_off`.
     config: Option<SignedConfig>,
     /// Modifications demandées à la console qui tient la configuration, en
     /// attente de sa réponse (RECONF-7).
@@ -306,7 +311,8 @@ impl Engine {
                 store.save_profile(p)?;
             }
         }
-        let (rooms, common, config) = Self::load_config(&store, trust.as_ref());
+        let (body, config) = Self::load_config(&store, trust.as_ref());
+        let (rooms, common, games_off) = (body.rooms, body.common, body.games_off);
         // Une séance dont l'échéance est passée pendant que la console était
         // fermée est terminée : les postes l'ont quittée d'eux-mêmes.
         let session = store.session().filter(|s| now < s.end_ms + MARGIN_MS);
@@ -327,6 +333,7 @@ impl Engine {
             profile,
             rooms,
             common,
+            games_off,
             config,
             edits: HashMap::new(),
             awaited_room: None,
@@ -565,9 +572,9 @@ impl Engine {
                     }
                 }
             }
-            ToConsole::FromAgent { from, msg: AgentMsg::Status { session, screen, web, tp, files, help, share } } => {
+            ToConsole::FromAgent { from, msg: AgentMsg::Status { session, screen, web, tp, files, help, share, game } } => {
                 self.focus_status(&from, session.as_ref());
-                self.agent_status(&from, session, screen, web, now);
+                self.agent_status(&from, session, screen, web, game, now);
                 self.agent_progress(&from, tp, files);
                 self.agent_comm(&from, help, share, now);
             }
@@ -640,7 +647,7 @@ impl Engine {
         if let Some(e) = self.alerts.iter_mut().find(|e| e.member == member && e.lost == Some(None)) {
             e.lost = Some(Some(now));
         }
-        self.online.insert(member.clone(), Online { presence: a, session: None, screen: ScreenState::Off, web: WebState::Off, help: None, share: ShareState::Off });
+        self.online.insert(member.clone(), Online { presence: a, session: None, screen: ScreenState::Off, web: WebState::Off, help: None, share: ShareState::Off, game: None });
         self.help_sent.remove(&member);
         if in_room {
             let to = Target::Members(vec![member.clone()]);
@@ -661,11 +668,13 @@ impl Engine {
         }
     }
 
-    fn agent_status(&mut self, from: &str, session: Option<SessionId>, screen: ScreenState, web: WebState, now: u64) {
+    fn agent_status(&mut self, from: &str, session: Option<SessionId>, screen: ScreenState, web: WebState, game: Option<GameHint>, now: u64) {
         let Some(o) = self.online.get_mut(from) else { return };
         let session = if o.presence.outdated() { None } else { session };
         o.session = session.clone();
         o.screen = screen;
+        // Une indication ne vaut que dans une séance (CLASS-8).
+        o.game = game.filter(|_| session.is_some());
         let escaped = web == WebState::Escaped && o.web != WebState::Escaped;
         o.web = web;
         // L'élève a coupé le filtrage de sa session : la console le dit
@@ -779,6 +788,7 @@ impl Engine {
             opened_at_ms: now,
             end_ms,
             screens: false,
+            games_off: false,
             members: BTreeSet::new(),
             restrictions: SessionRestrictions::default(),
             tps: vec![],
@@ -908,6 +918,7 @@ impl Engine {
             remaining_ms: s.end_ms.saturating_sub(now),
             margin_ms: MARGIN_MS,
             with: self.guest_names(),
+            games: !self.games_off && !s.games_off,
         };
         self.send(to, Command::Session { session: info });
     }
@@ -1342,6 +1353,7 @@ impl Engine {
                         help: self.station_help(&s.member),
                         unread: self.unread.get(&s.member).copied().unwrap_or(0),
                         sharing: self.session.as_ref().and_then(|x| x.cast.as_ref()).is_some_and(|c| c.source.as_deref() == Some(s.member.as_str())),
+                        game: o.filter(|_| state == StationState::InSession).and_then(|o| o.game.clone()),
                         version: o.map(|o| o.presence.info.version.clone()).or_else(|| s.version.clone()),
                         outdated: o.is_some_and(|o| o.presence.outdated()),
                         update: update.as_ref().map(|u| u.0.clone()),
@@ -1364,6 +1376,7 @@ impl Engine {
             max_end_ms: s.opened_at_ms + MAX_DURATION_MS,
             margin_ms: MARGIN_MS,
             screens_on: s.screens,
+            games: !s.games_off,
             pause_all: s.restrictions.pause.all.clone(),
             web_all: s.restrictions.web.all.clone(),
             apps_all: s.restrictions.apps.all.clone(),
@@ -1581,7 +1594,7 @@ mod tests {
     }
 
     pub(super) fn status(e: &mut Engine, member: &str, session: Option<&str>) {
-        let msg = AgentMsg::Status { session: session.map(Into::into), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off };
+        let msg = AgentMsg::Status { session: session.map(Into::into), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game: None };
         e.handle(ToConsole::FromAgent { from: member.into(), msg }, T0);
     }
 
@@ -1836,7 +1849,7 @@ mod tests {
         let sid = in_session(&mut e, &["a", "b"]);
         e.set_web(&[], Some(WebPolicy::All), T0).unwrap();
         e.take_notices();
-        let msg = AgentMsg::Status { session: Some(sid), screen: ScreenState::Off, web: WebState::Escaped, tp: None, files: vec![], help: None, share: ShareState::Off };
+        let msg = AgentMsg::Status { session: Some(sid), screen: ScreenState::Off, web: WebState::Escaped, tp: None, files: vec![], help: None, share: ShareState::Off, game: None };
         e.handle(ToConsole::FromAgent { from: "a".into(), msg }, T0);
         assert_eq!(e.take_notices()[0].text, "Poste 01 : sorti du filtrage web");
         e.handle(ToConsole::Offline { member: "b".into() }, T0);

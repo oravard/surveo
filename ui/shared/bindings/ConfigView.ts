@@ -11,4 +11,8 @@ serial: number,
 /**
  * Cette console la tient : elle porte le relais.
  */
-held_here: boolean, };
+held_here: boolean, 
+/**
+ * Repérage des jeux permis dans l'établissement (CLASS-9).
+ */
+games: boolean, };

@@ -1,7 +1,7 @@
-Surveo {VERSION} — version d'essai « mise à jour des consoles »
-===============================================================
+Surveo {VERSION} — version d'essai « repérage des jeux »
+========================================================
 
-Cette version contient les dix premières tranches de Surveo :
+Cette version contient les onze premières tranches de Surveo :
   - la console de l'enseignant, avec son relais intégré (aucun serveur) ;
   - l'agent des postes élèves ;
   - le plan de la salle, les miniatures des écrans, l'ouverture, la
@@ -25,16 +25,20 @@ Cette version contient les dix premières tranches de Surveo :
   - plusieurs consoles sur une même séance : un collègue se joint à la
     séance, observe et écrit aux élèves ;
   - la mise à jour des consoles : les consoles jointes reçoivent la
-    version de celle qui porte le relais.
+    version de celle qui porte le relais ;
+  - le repérage des jeux : une pastille « Jeu ? » sur la tuile d'un poste
+    où un jeu semble ouvert ; seule cette indication sort du poste.
+
+Passer de la 0.10 à cette version : installez-la sur la seule console
+qui porte le relais, avec son dossier mises-a-jour. Les consoles jointes
+0.10 la reçoivent d'elles-mêmes (voir 3., « Mise à jour des consoles »),
+et les postes se mettent à jour d'eux-mêmes, hors séance (voir 3.,
+« Mises à jour et administration »).
 
 Passer de la 0.5 à 0.9 à cette version : installez la nouvelle console,
-avec son dossier mises-a-jour, à la place de l'ancienne. Les postes se
-mettent à jour d'eux-mêmes, hors séance (voir 3., « Mises à jour et
-administration »). Cette version est la première console qui se met à
-jour elle-même : installez-la encore à la main sur chaque console, une
-dernière fois ; une console 0.9 et une console de cette version ne se
-parlent pas. Les versions suivantes passeront seules de la console qui
-porte le relais aux autres (voir 3., « Mise à jour des consoles »). Les
+avec son dossier mises-a-jour, à la place de l'ancienne, à la main sur
+chaque console ; une console 0.9 et une console de cette version ne se
+parlent pas. Les postes se mettent à jour d'eux-mêmes, hors séance. Les
 salles, les postes et leur place sur le plan, les listes et la
 bibliothèque sont gardés ; une console jointe reprend les salles de
 celle qui porte le relais. Un agent 0.4 reste refusé (« version
@@ -223,7 +227,7 @@ ne l'est pas.
   - Le journal d'audit consigne les séances, les restrictions, les
     paquets d'installation et les mises à jour ; « Exporter… » l'enregistre
     pour un tableur.
-  Pour l'essayer : des postes en 0.5 à 0.9 et cette console. Ils
+  Pour l'essayer : des postes en 0.5 à 0.10 et cette console. Ils
   passent en {VERSION} d'eux-mêmes, hors séance.
 
   Plusieurs consoles (une seule porte le relais, celle qui a créé
@@ -279,8 +283,7 @@ ne l'est pas.
   - Le journal d'audit de la première console consigne les arrivées et
     départs des consoles jointes.
 
-  Mise à jour des consoles (à partir de la version suivante ; avec cette
-  version, on l'essaie dès qu'une console plus récente porte le relais) :
+  Mise à jour des consoles (depuis une console 0.10 jointe à celle-ci) :
   - Installez la nouvelle version sur la seule console qui porte le
     relais. Chaque console jointe plus ancienne la reçoit à sa connexion,
     signée par le projet, quel que soit le réglage des postes (« Figées »
@@ -301,6 +304,26 @@ ne l'est pas.
   - Une console jointe plus récente que celle qui porte le relais est
     refusée : installez la même version sur la console qui porte le
     relais.
+
+  Repérage des jeux (actif par défaut) :
+  - À l'ouverture de la séance, l'indicateur des postes dit « Les jeux
+    ouverts sont signalés à l'enseignant. ».
+  - Ouvrir un jeu sur un poste (Roblox, Steam, Minecraft, ou un jeu en
+    ligne de Poki, CrazyGames, agar.io… dans le navigateur) : la tuile
+    porte « Jeu ? » en moins de 10 secondes. Au survol, elle dit sur quoi
+    elle porte : « Jeu probable, au premier plan dans Firefox. », « Jeu
+    possible : Roblox est ouverte. » ou « Jeu possible : un site de jeux
+    est ouvert. ». Le titre de la fenêtre et l'adresse du site ne
+    quittent pas le poste.
+  - Revenir au travail : la pastille reste encore 30 secondes, puis
+    disparaît.
+  - « Plus » > « Ne plus repérer les jeux » : les pastilles et la ligne
+    de l'indicateur disparaissent pour cette séance ; « Repérer les
+    jeux » les ramène.
+  - En mode examen, aucun repérage.
+  - « Administrer » > « Repérage des jeux » (rôle établissement) :
+    « Désactivé » l'arrête dans toutes les salles, et l'option disparaît
+    de « Plus » ; le journal d'audit le consigne.
 
 
 4. Limites connues de cette version
@@ -334,6 +357,13 @@ ne l'est pas.
     COSMIC) ; un élève averti peut quitter l'écran en pause (Alt+Tab).
   - Rendus et réponses aux sondages sont rangés par poste, faute de noms
     d'élèves. Pas d'aide de l'IA dans les TP.
+  - Repérage des jeux : sous Linux Wayland, la fenêtre au premier plan
+    n'est pas connue ; un jeu n'y est vu que par son application
+    ouverte, ou par un site quand le filtrage web est en place (« Jeu
+    possible »). Les sites ne sont vus que pendant un filtrage web. La
+    liste des jeux est celle de l'agent : un établissement ne peut pas
+    encore y ajouter les siens. Une page qui parle d'un jeu peut donner
+    une fausse indication : c'est un signe, à vérifier.
   - Les rendus restent dans Documents/Surveo/Rendus de l'enseignant tant
     qu'il ne les supprime pas.
   - La diffusion envoie jusqu'à 4 images par seconde, de 1600 pixels de

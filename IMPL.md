@@ -14,7 +14,7 @@ par les identifiants de règles.
 | 1. Maquette | `maquette/console-surveo.html`, validée (SPEC.md, 9.10) | Fait |
 | 2. Prototypes techniques | Lever les risques techniques un par un (ci-dessous) | Fait |
 | 3. Architecture | Composants, protocole, organisation du code, à partir des résultats de la phase 2 | Validée ([Architecture](#architecture)) ; questions ouvertes reportées au développement |
-| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 10 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance), [7.5](#75-mises-à-jour), [6.4](#64-appairer-une-console), [7.6](#76-reconfiguration-dune-salle), [4.2](#42-voir-un-écran-en-grand), [6.5](#65-plusieurs-consoles-sur-une-séance), [7.7](#77-mise-à-jour-des-consoles)) |
+| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 11 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance), [7.5](#75-mises-à-jour), [6.4](#64-appairer-une-console), [7.6](#76-reconfiguration-dune-salle), [4.2](#42-voir-un-écran-en-grand), [6.5](#65-plusieurs-consoles-sur-une-séance), [7.7](#77-mise-à-jour-des-consoles), [5.2](#52-repérage-des-jeux)) |
 
 ### Phase 2 — prototypes techniques
 
@@ -273,6 +273,8 @@ implémentation par OS (éprouvées par les prototypes `capture` et
   Rust (IA-2, SENS-3) ; le modèle n'est pas livré avec l'agent, il est
   téléchargé depuis le relais à l'activation du module et chargé
   seulement tant qu'il est actif (SENS-2). Rien n'est exfiltré.
+- Le **repérage des jeux** (5.2) n'a pas besoin de modèle : une liste de
+  référence livrée dans l'agent, en Rust pur, sans ONNX Runtime.
 - **IA générative** : les requêtes passent par le relais de l'enseignant,
   qui choisit la destination (local, Mistral, Google… — SPEC 5.6).
 
@@ -288,13 +290,13 @@ communes :
 | `surveo-identity` | `crates/` | Clé d'établissement, certificats de membre et rôles, paquet de rattachement (6.1, 6.2) ; appairage par code et liste signée des consoles retirées (6.4) ; versions signées par la clé du projet, et l'outil `surveo-signer` qui les signe (7.5) ; configuration de l'établissement signée (7.6). |
 | `surveo-net` | `crates/` | WebSocket sur TLS, authentification mutuelle liée à la session TLS, recherche du relais sur le réseau local. |
 | `surveo-relay-core` | `crates/` | Moteur du relais, autonome ou embarqué dans la console (7.4). |
-| `surveo-platform` | `crates/` | Capacités par OS : capture d'écran, démarrage de session, proxy de l'utilisateur, applications de la session, fichiers de l'utilisateur (Documents, ouverture), dossiers. |
+| `surveo-platform` | `crates/` | Capacités par OS : capture d'écran, démarrage de session, proxy de l'utilisateur, applications de la session et fenêtre au premier plan, fichiers de l'utilisateur (Documents, ouverture), dossiers. |
 | `surveo-update` | `crates/` | Mise à jour d'un programme par le relais, commune à l'agent et à la console jointe : version proposée vérifiée, tirée et gardée prête ; remplacement de l'exécutable et relance ; verrou d'instance (7.5, 7.7). |
 | `surveo-agent` | `apps/agent/` | Agent du poste élève : un cœur sans interface (`lib`) et l'application Tauri (`main`). |
 | `surveo-console` | `apps/console/` | Console : un cœur sans interface (`lib`, dont la liaison d'une console jointe au relais d'une autre, la configuration de l'établissement et plusieurs consoles sur une séance), l'application Tauri qui embarque le relais ou se joint à celui de l'établissement (`main`). |
 
 Le binaire relais autonome (relais d'établissement ou hébergé) viendra
-avec l'étape 13 ; le moteur est déjà le même.
+avec l'étape 15 ; le moteur est déjà le même.
 
 - **Interfaces** : Svelte 5 et TypeScript, construites par Vite, dans
   `ui/` : un seul projet npm, deux interfaces (`ui/console`,
@@ -325,7 +327,7 @@ l'utilisateur, où il est administrateur). Chaque incrément est vertical
 (du poste à la console) et s'achève par un build des trois composants.
 Les premiers builds peuvent être non signés en Authenticode — testables
 parce que l'utilisateur est administrateur de ses postes ; la signature
-Authenticode est formalisée à l'étape 13 (INST-7). À partir de l'étape 5,
+Authenticode est formalisée à l'étape 15 (INST-7). À partir de l'étape 5,
 les agents se mettent à jour par la console (7.5).
 
 1. **Séance minimale (et socle)** — fait ([1.2](#12-séance-minimale)) :
@@ -366,10 +368,17 @@ les agents se mettent à jour par la console (7.5).
 10. **Mise à jour des consoles** — fait
     ([7.7](#77-mise-à-jour-des-consoles)) : une console jointe reçoit la
     version de celle qui porte le relais (chap. 7).
-11. **IA** : classifieurs locaux, IA générative via le relais (chap. 5).
-12. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
+11. **Repérage des jeux** — fait ([5.2](#52-repérage-des-jeux)) : premier
+    classifieur d'activité, sur le poste ; une pastille sur la tuile ;
+    désactivable par l'établissement et pour la séance (chap. 5).
+12. **Module de harcèlement et de détresse** : modèle téléchargé depuis
+    le relais à l'activation, ONNX Runtime, alertes aux destinataires
+    désignés (chap. 5).
+13. **IA générative via le relais** : fournisseur choisi côté console,
+    TP et sondages proposés, aide de l'IA à l'élève (chap. 5).
+14. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
     (chap. 8).
-13. **Durcissement et diffusion** : signature du code et soumission aux
+15. **Durcissement et diffusion** : signature du code et soumission aux
     éditeurs d'antivirus (INST-7, 7.3), paquets d'installation, relais
     d'établissement et hébergé, configuration de poste poussée aux
     agents et changement de relais (RECONF-1 à RECONF-3), deux modes de
@@ -474,6 +483,15 @@ s'éclaircira en avançant).
   par des messages entre consoles à forme figée ; la console jointe la
   vérifie et l'installe avec le code de mise à jour de l'agent, sorti
   dans le crate `surveo-update` (7.7).
+- 29 novembre 2026, au début de l'étape 11, choix de l'utilisateur :
+  l'étape « IA » est coupée en trois, le repérage des jeux (11), le
+  module de harcèlement et de détresse (12) et l'IA générative (13) ;
+  les suivantes sont renumérotées (données et RGPD : 14 ; durcissement et
+  diffusion : 15). Le repérage compare la fenêtre au premier plan, les
+  applications ouvertes et les sites vus par le filtrage à une liste de
+  référence livrée dans l'agent, sans modèle appris : l'ancien modèle de
+  titres ne reconnaissait que les jeux de son corpus synthétique
+  (SPEC.md, 5.9 ; 5.2).
 
 ### Questions ouvertes
 
@@ -1715,6 +1733,155 @@ accord, mêmes rappels).
   modèle (`required_operators.config`, produit lors de la conversion au
   format ORT), réduirait la bibliothèque ; non essayée.
 
+### 5.2 Repérage des jeux
+
+Onzième tranche de la phase 4. Version 0.11.0, protocole 11 : une
+console 0.11 met à jour les agents 0.5 à 0.10 (7.5) ; une console 0.10
+jointe reçoit la 0.11 de celle qui porte le relais (7.7).
+
+**Règles couvertes** : CLASS-1 à CLASS-11, IA-4 et IA-5 pour le
+repérage, IA-6 ; critères 1, 2, 5 et 9 à 11 du chapitre 5 de SPEC.md.
+Hors de la tranche : le module de harcèlement et de détresse (étape 12)
+et l'IA générative (étape 13).
+
+**Pourquoi une liste et non un modèle** : l'ancienne version avait un
+modèle de titres de fenêtres (TF-IDF sur les n-grammes de 1 à 3 mots,
+régression logistique, 7 classes), appris sur 14 000 titres
+synthétiques. Mesuré sur les 287 titres réels qu'elle avait relevés,
+dont 43 de jeux : 78 % d'exactitude sur les 7 classes, et 31 jeux sur
+43 trouvés, ceux des 18 noms de son générateur (Roblox, League of
+Legends, Tomb Raider, Steam). Il manquait tous les jeux par navigateur
+(« DRIVE MAD - Jouez en Ligne Gratuitement ! | Poki », « Granny 2 - Play
+Granny 2 », « Stimulation Clicker »), classés « navigation », et Dead
+Island 2 ; ses trois « faux positifs » étaient des titres Roblox mal
+étiquetés. Il ne faisait donc que reconnaître une liste de noms. Son
+classifieur de jeux (XGBoost) comptait les frappes et les clics par un
+hook clavier global, impossible sous Wayland et typique d'un
+enregistreur de frappe (SPEC.md, 5.10).
+
+**Liste de référence** (`apps/agent/src/jeux.txt`, livrée dans l'agent
+par `include_str!`) : quatre rubriques, en texte simple et commenté.
+`[programmes]` (43 noms d'exécutable ou d'application, comparés comme
+une application interdite, `Program::matches`) ; `[titres]` (106
+noms de jeux, jeux « .io », portails et tournures comme « jouez en
+ligne », cherchés en mots entiers dans le titre, sans majuscules ni
+ponctuation : « agar.io » trouve « Agar.io - Mozilla Firefox ») ;
+`[sites]` (50 domaines, qui couvrent leurs sous-domaines) ;
+`[exceptions]` (« minecraft education », « wikipédia » : un titre ou un
+nom d'application qui en contient une n'est pas un jeu). Sont écartés
+exprès ce qui sert en classe : java/javaw, « origin » (le logiciel de
+graphes), « rust », « clicker » (les boîtiers de vote), « lagged » (en
+statistiques), les échecs.
+
+**Fenêtre au premier plan** (`crates/surveo-platform/src/foreground.rs`) :
+son titre et son processus. Windows : `GetForegroundWindow`,
+`GetWindowTextW`, `GetWindowThreadProcessId`. X11 : `_NET_ACTIVE_WINDOW`
+de la fenêtre racine, puis `_NET_WM_NAME` (ou `WM_NAME`) et
+`_NET_WM_PID`, par `x11rb`. Wayland : rien ; le serveur X d'une session
+Wayland ne connaît que ses propres fenêtres, et s'y fier ferait prendre
+une ancienne fenêtre X pour le premier plan.
+
+**Agent** (`apps/agent/src/games.rs`) : `assess` tire une indication
+d'une observation. Le premier plan correspond à la liste (titre, ou
+programme dont le processus porte la fenêtre) : *probable*, au premier
+plan, avec le nom de cette application. Sinon une application ouverte
+correspond (celles que l'enseignant voit dans la liste d'abord) :
+*possible*, avec son nom. Sinon un site ouvert correspond : *possible*,
+sans nom. `GameWatch` observe toutes les 4 s (`SCAN_PERIOD`), pendant la
+vérification périodique de l'agent (toutes les 2 s) et hors de tout
+autre verrou ; une indication reste 30 s après la dernière détection
+(`HOLD`, CLASS-8). Désactivé, il oublie tout sans rien observer. Le
+filtrage web (`webfilter.rs`) compte les connexions en cours par site ;
+un site reste « ouvert » 60 s après sa dernière connexion
+(`SITE_LINGER`) ; la liste ne sort pas du poste. Le restricteur tient le
+réglage de la séance (`set_games`) et dit si le repérage a lieu
+(`games_active` : demandé et hors examen) ; l'indicateur de séance
+ajoute alors « Les jeux ouverts sont signalés à l'enseignant. »
+(CLASS-11). L'état du poste ne porte l'indication que tant que le
+repérage a lieu : elle tombe dès la fin de la séance, l'examen ou la
+coupure, sans attendre la vérification suivante.
+
+**Protocole 11** (`crates/surveo-protocol`) : `SessionInfo::games`
+demande le repérage ; `AgentMsg::Status::game` porte une `GameHint`
+(degré `probable` ou `possible`, nature `foreground`, `app` ou `site`,
+nom de l'application) : ni titre ni adresse (CLASS-2) ;
+`ConfigEdit::SetGames`, rôle établissement.
+
+**Console** : le réglage de l'établissement (`games_off`, absent quand
+le repérage est permis) est dans la configuration signée
+(`engine/config.rs`, 7.6) ; il entre au journal d'audit (« Repérage des
+jeux désactivé », « Tout l'établissement »), et une console jointe qui a
+le rôle établissement le demande à celle qui porte le relais. Le
+réglage de la séance (`Session::games_off`, dans `seance.json`) est dans
+`engine/games.rs`. `SessionInfo::games` est vrai sauf si l'un des deux
+le coupe ; tout changement renvoie la séance aux postes de la salle.
+L'indication d'un poste n'est retenue que s'il est dans la séance. Les
+états des postes vont à toutes les consoles : une console jointe voit
+les pastilles sans rien demander (MULTI-7).
+
+**Interface** : sur la tuile, une pastille « Jeu ? » avec une icône de
+manette, ambre pour *probable*, neutre pour *possible* ; son infobulle
+dit sur quoi elle porte (CLASS-7). Sous « Plus », pour la console
+responsable et si l'établissement le permet : « Ne plus repérer les
+jeux » ou « Repérer les jeux ». Dans Administrer, rôle établissement :
+une carte « Repérage des jeux », Actif ou Désactivé.
+
+**Tests** (`cargo test`, 209, et une mesure ignorée par défaut) : la
+liste se lit ; une rubrique inconnue est refusée ; les 12 titres de jeux
+relevés par l'ancienne version (dont Poki, Granny, Clicker, Subway
+Surfers, Agar.io) sont reconnus, et 12 titres de travail ou pièges ne le
+sont pas (« Minecraft — Wikipédia », « Minecraft Education »,
+« Steampunk », « draw.io », « lagged variables ») ; programmes et sites ;
+degrés et nature de l'indication, sans le titre ; maintien de 30 s, puis
+oubli, et rien d'observé une fois désactivé ; sites ouverts comptés par
+le proxy local ; ligne de l'indicateur, jamais en examen ; console :
+repérage actif par défaut, coupé et rétabli pour la séance, retrouvé
+après un redémarrage et par un poste qui revient ; réglage de
+l'établissement signé, consigné, reçu par une console jointe, refusé à
+une console sans le rôle ; de bout en bout, à travers le relais réel, un
+programme `robloxplayerbeta` lancé sur le poste paraît comme *possible*,
+disparaît quand l'enseignant coupe le repérage et pendant l'examen, et
+revient ensuite.
+
+**Vérifié dans l'interface réelle** (29 novembre 2026, Fedora 44, écran
+X virtuel avec xfwm4, console et agent 0.11.0) :
+
+- À l'ouverture de la séance, l'indicateur de l'élève dit « Les jeux
+  ouverts sont signalés à l'enseignant. ».
+- Une fenêtre intitulée « DRIVE MAD - Jouez en Ligne Gratuitement ! |
+  Poki — Mozilla Firefox » au premier plan : pastille ambre « Jeu ? »
+  en moins de 8 s, infobulle « Jeu probable, au premier plan dans
+  XTerm. » ; le premier plan rendu à la console, la pastille est encore
+  là à 15 s et partie à 40 s.
+- Un programme `RobloxPlayerBeta` ouvert en arrière-plan : pastille
+  neutre, « Jeu possible : robloxplayerbeta est ouverte. ».
+- « Ne plus repérer les jeux » : la pastille et la ligne de l'indicateur
+  disparaissent, retour « Repérage des jeux coupé pour la séance » ;
+  « Repérer les jeux » les ramène.
+- Administrer, « Désactivé » : la ligne de l'indicateur disparaît,
+  « Plus » ne propose plus l'option, le journal dit « Repérage des jeux
+  désactivé · Tout l'établissement » ; « Actif » ramène la pastille.
+
+Aucun défaut trouvé ainsi.
+
+**Limites**
+
+- Sous Wayland, le premier plan n'est pas connu : l'indication n'y est
+  que *possible*, par les applications ouvertes ; un jeu dans un onglet
+  du navigateur n'y est vu que par le filtrage web, quand il est en place.
+- Les sites ne sont vus que pendant un filtrage web : sans lui, l'agent
+  ne pose pas de proxy.
+- Le premier plan sous Windows n'a pas encore été éprouvé sur un vrai
+  poste, ni la pastille d'un site.
+- Le nom d'un programme sans lanceur est celui de son exécutable, en
+  minuscules (« robloxplayerbeta »), comme dans la liste des
+  applications ouvertes (APP-1).
+- La liste change avec les mises à jour de l'agent : un établissement
+  ne peut pas encore y ajouter ses propres jeux.
+- Un titre qui nomme un jeu sans en être un (une page qui en parle, hors
+  Wikipédia) donne une fausse indication ; c'est une indication, à
+  vérifier par l'enseignant (CLASS-3).
+
 ## 6. Rôles et confiance
 
 ### 6.1 Authentification mutuelle par la clé d'établissement
@@ -1979,7 +2146,7 @@ pouvoir en ouvrir une dans sa salle, puis est retirée et refusée.
   relais n'est pas tenu à l'écart (chiffrement de bout en bout, SPEC.md
   6.10).
 - Une console jointe dépend de celle qui porte le relais : fermée, plus
-  de relais (relais d'établissement, étape 13).
+  de relais (relais d'établissement, étape 15).
 - Le relais remet les rendus et les morceaux de fichier d'un poste à
   toutes les consoles ; seule celle de la séance les garde.
 - Deux appairages ouverts sur un même réseau : la nouvelle console essaie
@@ -2507,7 +2674,7 @@ dernière fois (SPEC.md, 7.9).
 **Règles couvertes** : MAJ-1 pour les agents, MAJ-2 à MAJ-8 ; critères
 6, 7, 9 et 10 du chapitre 7 de SPEC.md. Hors de la tranche : la mise à
 jour des consoles (MAJ-1, MAJ-9, étape 10, 7.7) et le mode déployé par
-l'établissement (MODE-1, étape 13). Depuis la tranche 6, seule la
+l'établissement (MODE-1, étape 15). Depuis la tranche 6, seule la
 console qui porte le relais propose les mises à jour (RELAIS-7).
 
 **Clé du projet et versions signées** (`crates/surveo-identity`,
@@ -2639,7 +2806,7 @@ dans la seconde et le poste revient en 0.5.1.
   une nouvelle clé publique et réinstaller les agents à la main. Elle
   est à sauvegarder hors de ce poste. Volée, elle permettrait de signer
   du code pour tous les postes : à garder hors ligne quand la diffusion
-  sera publique (étape 13).
+  sera publique (étape 15).
 - Un agent 0.4 ne sait pas se mettre à jour : passer à la 0.5 demande
   d'arrêter l'agent en cours sur chaque poste, puis de lancer le nouveau
   (LISEZMOI).
@@ -2654,7 +2821,7 @@ jour par la console 0.7 (7.5).
 **Règles couvertes** : RECONF-4 à RECONF-8 pour les salles, les plans
 et les listes communes, entre consoles ; SALLE-2 d'une console à
 l'autre. Hors de la tranche : la configuration de poste poussée aux
-agents et le changement de relais (RECONF-1 à RECONF-3, étape 13),
+agents et le changement de relais (RECONF-1 à RECONF-3, étape 15),
 plusieurs consoles sur une séance (MULTI-1 à MULTI-4, tranche 9, 6.5), la mise
 à jour des consoles (étape 10, 7.7). Le découpage est consigné dans les
 décisions (Architecture, SPEC.md 7.9).
@@ -2746,12 +2913,12 @@ la même configuration.
 - Pas encore éprouvé avec deux vraies consoles sur deux postes.
 - Fermée, la console qui porte le relais n'emporte pas seulement le
   relais : plus personne ne modifie les plans. Avec un relais
-  d'établissement autonome (étape 13), il faudra désigner qui tient la
+  d'établissement autonome (étape 15), il faudra désigner qui tient la
   configuration (question ouverte, SPEC.md 7.10).
 - Pas encore de renommage ni de suppression d'une salle, ni de poste
   changé de salle : la salle d'un poste vient de son paquet.
 - Les postes ne reçoivent pas la configuration : ils n'en ont pas
-  besoin tant que le relais est dans la console (étape 13).
+  besoin tant que le relais est dans la console (étape 15).
 - Le journal d'audit reste propre à chaque console : une modification
   demandée par une console jointe est consignée chez celle qui porte le
   relais.
@@ -2767,7 +2934,7 @@ sur chaque console (SPEC.md, 7.9).
 **Règles couvertes** : MAJ-1 pour les consoles, MAJ-9 à MAJ-12 ;
 critères 11 à 13 du chapitre 7 de SPEC.md. Hors de la tranche : la
 livraison des versions par un relais d'établissement autonome (question
-ouverte, SPEC.md 7.10, étape 13).
+ouverte, SPEC.md 7.10, étape 15).
 
 **Principe** : la console qui porte le relais livre sa propre version à
 chaque console jointe plus ancienne de son système, comme elle livre

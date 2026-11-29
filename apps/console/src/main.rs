@@ -255,6 +255,18 @@ fn set_screens(app: tauri::AppHandle, on: bool) -> Res<()> {
     act(&app, |e, _| e.set_screens(on))
 }
 
+/// Repérage des jeux de la séance (SPEC.md, CLASS-9).
+#[tauri::command]
+fn set_session_games(app: tauri::AppHandle, on: bool) -> Res<()> {
+    act(&app, |e, now| e.set_session_games(on, now))
+}
+
+/// Repérage des jeux de l'établissement (CLASS-9) : rôle établissement.
+#[tauri::command]
+fn set_etab_games(app: tauri::AppHandle, on: bool) -> Res<()> {
+    act(&app, |e, _| e.set_etab_games(on))
+}
+
 #[tauri::command]
 fn identify(app: tauri::AppHandle, members: Vec<MemberId>) -> Res<()> {
     act(&app, |e, now| e.identify(&members, now))
@@ -881,6 +893,8 @@ fn main() {
             join_session,
             leave_session,
             set_screens,
+            set_session_games,
+            set_etab_games,
             identify,
             set_pause,
             set_web,

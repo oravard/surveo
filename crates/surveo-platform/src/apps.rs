@@ -39,6 +39,11 @@ fn exe_key(s: &str) -> String {
 }
 
 impl Program {
+    /// Programme décrit à la main, pour les essais de ce qui le compare.
+    pub fn new(id: &str, name: &str, listed: bool, pids: Vec<u32>, exes: &[&str]) -> Self {
+        Self { id: id.into(), name: name.into(), listed, pids, exes: exes.iter().map(|e| exe_key(e)).collect() }
+    }
+
     /// Le programme est-il celui que l'enseignant a nommé (APP-2) ? Le nom
     /// donné doit être celui de l'exécutable, ou des mots entiers du nom
     /// de l'application : « minecraft » désigne « Minecraft Launcher »,

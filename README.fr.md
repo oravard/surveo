@@ -19,8 +19,9 @@ quand il le faut.
 > en grand), les mises à jour des postes et des autres consoles par la
 > console qui porte le relais, signées par le projet, l'appairage d'autres
 > consoles par un code, les salles, plans et listes communes partagés par
-> toutes les consoles de l'établissement, et plusieurs consoles sur une
-> même séance.
+> toutes les consoles de l'établissement, plusieurs consoles sur une
+> même séance, et le repérage des jeux sur les postes, sans que rien
+> d'autre qu'une indication n'en sorte.
 
 ## Principes
 

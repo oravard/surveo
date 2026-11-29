@@ -3,7 +3,7 @@
   // toutes lettres (ACCES-4), libellé, restrictions en cours, avancement
   // dans le TP (TP-8), demande d'aide et son rang (AIDE-2), message non lu
   // (CHAT-4), écran montré à la classe (DIFF-3), mise à jour attendue ou en
-  // cours (MAJ-6, MAJ-8), et l'image de l'écran
+  // cours (MAJ-6, MAJ-8), jeu repéré (CLASS-7), et l'image de l'écran
   // quand l'enseignant affiche les écrans (AFF-4). Un clic sélectionne (SEL-1) ; le menu court porte
   // les actions propres au poste (SEL-5). Un double-clic ouvre son écran en
   // grand (FOCUS-3). Un fichier glissé dessus lui est distribué
@@ -11,6 +11,7 @@
   // permettent dans la séance d'une autre (MULTI-8).
   import Icon from '$shared/Icon.svelte';
   import type { StationView } from '$shared/bindings/StationView';
+  import type { GameHint } from '$shared/bindings/GameHint';
   import { ui, selection, thumbs, call, distributeDropped, openConv, openFocus, canTalk } from './store.svelte';
   import { outside } from './outside';
 
@@ -82,7 +83,7 @@
 
   /** Restrictions en cours, avec leur icône et leur nom (ACCES-4). */
   const flags = $derived.by(() => {
-    const f: { icon: 'pause' | 'globe' | 'appx' | 'wifioff' | 'clock' | 'file' | 'poll' | 'hand' | 'msg' | 'cast' | 'up'; text: string; warn?: boolean; help?: boolean; label?: string }[] = [];
+    const f: { icon: 'pause' | 'globe' | 'appx' | 'wifioff' | 'clock' | 'file' | 'poll' | 'hand' | 'msg' | 'cast' | 'up' | 'game'; text: string; warn?: boolean; help?: boolean; game?: boolean; label?: string }[] = [];
     // La demande d'aide, le signal le plus urgent, vient en premier (ERGO-4).
     if (station.help !== null) f.push({ icon: 'hand', text: `Demande d'aide, rang ${station.help}`, help: true, label: String(station.help) });
     if (station.unread) f.push({ icon: 'msg', text: `${station.unread} message${station.unread > 1 ? 's' : ''} non lu${station.unread > 1 ? 's' : ''}`, help: true });
@@ -92,6 +93,8 @@
     if (station.update !== null) f.push({ icon: 'up', text: station.update, warn: station.update_warning || station.outdated });
     if (station.sharing) f.push({ icon: 'cast', text: 'Écran montré à la classe' });
     if (station.tp?.late) f.push({ icon: 'clock', text: 'En retard sur l’étape', warn: true });
+    // Une indication, pas une preuve (CLASS-3) : elle dit sur quoi elle porte.
+    if (station.game) f.push({ icon: 'game', text: gameText(station.game), game: true, warn: station.game.level === 'probable', label: 'Jeu ?' });
     if (station.pause !== null) f.push({ icon: 'pause', text: 'Écran en pause' });
     if (station.web_state.t === 'escaped') f.push({ icon: 'wifioff', text: 'Sorti du filtrage web', warn: true });
     else if (station.web_state.t === 'unavailable') f.push({ icon: 'wifioff', text: `Filtrage impossible : ${station.web_state.reason}`, warn: true });
@@ -101,6 +104,13 @@
     if (station.answered) f.push({ icon: 'poll', text: 'A répondu au sondage' });
     return f;
   });
+
+  /** Ce que l'infobulle dit d'un jeu repéré (CLASS-7). */
+  function gameText(g: GameHint): string {
+    if (g.basis === 'foreground') return g.app ? `Jeu probable, au premier plan dans ${g.app}.` : 'Jeu probable, au premier plan.';
+    if (g.basis === 'app') return `Jeu possible : ${g.app ?? 'une application de jeu'} est ouverte.`;
+    return 'Jeu possible : un site de jeux est ouvert.';
+  }
 
   function identify() {
     menu = false;
@@ -149,7 +159,7 @@
       <span class="t-num mono">{station.number}</span>
       {#if flags.length}
         <span class="t-flags">
-          {#each flags as f}<span class="flag" class:warn={f.warn} class:help={f.help} title={f.text}><Icon name={f.icon} size={12} />{#if f.label}<b class="mono">{f.label}</b>{/if}<span class="sr">{f.text}</span></span>{/each}
+          {#each flags as f}<span class="flag" class:warn={f.warn} class:help={f.help} class:game={f.game} title={f.text}><Icon name={f.icon} size={12} />{#if f.label}<b class:mono={!f.game}>{f.label}</b>{/if}<span class="sr">{f.text}</span></span>{/each}
         </span>
       {/if}
     </span>
@@ -227,6 +237,8 @@
   .flag.warn { background: var(--late-soft); color: var(--late); }
   .flag.help { background: var(--help-soft); color: var(--help); gap: 2px; }
   .flag b { font-size: 11px; }
+  .flag.game { gap: 3px; background: var(--surface-2); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+  .flag.game.warn { background: var(--late-soft); color: var(--late); box-shadow: none; }
   .tile.paused { background: repeating-linear-gradient(135deg, var(--restrict-soft) 0 7px, var(--surface) 7px 14px); }
   .tile.sel.paused { background: repeating-linear-gradient(135deg, var(--restrict-soft) 0 7px, var(--accent-soft) 7px 14px); }
   .st-off .t-num { color: var(--muted); }

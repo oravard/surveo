@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 /// version plus ancienne, à partir de [`MIN_UPDATABLE_PROTOCOL`], est
 /// accepté pour sa seule mise à jour ; tout autre écart est refusé avec un
 /// motif explicite.
-pub const PROTOCOL_VERSION: u16 = 10;
+pub const PROTOCOL_VERSION: u16 = 11;
 
 /// Plus ancienne version du protocole qu'une console sait mettre à jour :
 /// la première dont l'agent sait recevoir une mise à jour.
@@ -226,6 +226,10 @@ pub struct SessionInfo {
     /// nomme aussi (SPEC.md, MULTI-9).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub with: Vec<String>,
+    /// Repérage des jeux actif dans la séance (SPEC.md, CLASS-5, CLASS-9).
+    /// Le poste n'analyse rien pendant un examen (CLASS-10).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub games: bool,
 }
 
 /// Filtrage web d'un poste (SPEC.md, WEB-1).
@@ -615,12 +619,15 @@ pub enum ConfigEdit {
     DeleteSiteList { name: String },
     SaveAppList { name: String, apps: Vec<String> },
     DeleteAppList { name: String },
+    /// Repérage des jeux pour tout l'établissement (SPEC.md, CLASS-9).
+    SetGames { on: bool },
 }
 
 impl ConfigEdit {
     /// Rôle que la console doit détenir (RECONF-7) : placer un poste relève
     /// de l'enseignant (SALLE-3), les salles et leurs plans du technicien,
-    /// les listes communes de l'établissement (ROLE-1).
+    /// les listes communes et le repérage des jeux de l'établissement
+    /// (ROLE-1, CLASS-9).
     pub fn right(&self) -> Right {
         match self {
             ConfigEdit::Place { .. } | ConfigEdit::Unplace { .. } => Right::Teacher,
@@ -840,6 +847,45 @@ pub enum WebState {
     Unavailable { reason: String },
 }
 
+/// Degré d'une indication de jeu (SPEC.md, CLASS-6).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum GameLevel {
+    /// Le jeu est au premier plan.
+    Probable,
+    /// Un jeu est ouvert, ou repéré par un site, ou le premier plan n'est
+    /// pas connu.
+    Possible,
+}
+
+/// Sur quoi porte une indication de jeu (CLASS-7).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum GameBasis {
+    /// La fenêtre au premier plan, dans l'application nommée.
+    Foreground,
+    /// Une application ouverte.
+    App,
+    /// Un site ouvert, vu par le filtrage web.
+    Site,
+}
+
+/// Indication du repérage des jeux (SPEC.md, CLASS-5 à CLASS-7) : le
+/// degré, la nature de l'indice et le nom de l'application, que
+/// l'enseignant voit déjà (APP-1) ; jamais un titre de fenêtre ni une
+/// adresse de site (CLASS-2).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct GameHint {
+    pub level: GameLevel,
+    pub basis: GameBasis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub app: Option<String>,
+}
+
 /// Agent → relais → consoles.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -869,6 +915,9 @@ pub enum AgentMsg {
         /// Partage de l'écran du poste, s'il est diffusé (DIFF-3, DIFF-4).
         #[serde(default)]
         share: ShareState,
+        /// Jeu repéré sur le poste (CLASS-5).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        game: Option<GameHint>,
     },
     /// Applications ouvertes, en réponse à [`Command::ListApps`] `id`.
     Apps { id: u64, apps: Vec<OpenApp> },
@@ -1121,7 +1170,7 @@ mod tests {
         assert_eq!(all, r#""all""#);
         // Un poste de la tranche 1 n'envoie pas l'état du filtrage.
         let old: AgentMsg = serde_json::from_str(r#"{"t":"status","session":null,"screen":{"t":"off"}}"#).unwrap();
-        assert_eq!(old, AgentMsg::Status { session: None, screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off });
+        assert_eq!(old, AgentMsg::Status { session: None, screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game: None });
         let none = serde_json::to_string(&Restrictions::default()).unwrap();
         assert_eq!(none, "{}");
     }

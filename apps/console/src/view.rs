@@ -5,7 +5,7 @@
 use crate::library::Library;
 use crate::store::{Lists, Pos, Zone};
 use serde::{Deserialize, Serialize};
-use surveo_protocol::{DeployMode, OpenApp, PosteKind, Right, ScreenState, ShareState, WebPolicy, WebState};
+use surveo_protocol::{DeployMode, GameHint, OpenApp, PosteKind, Right, ScreenState, ShareState, WebPolicy, WebState};
 use ts_rs::TS;
 
 #[derive(Serialize, Clone, Debug, TS)]
@@ -105,6 +105,8 @@ pub struct ConfigView {
     pub serial: u64,
     /// Cette console la tient : elle porte le relais.
     pub held_here: bool,
+    /// Repérage des jeux permis dans l'établissement (CLASS-9).
+    pub games: bool,
 }
 
 /// Consoles de l'établissement et appairage en cours (SPEC.md, 6.5).
@@ -308,6 +310,8 @@ pub struct StationView {
     pub unread: u32,
     /// L'écran du poste est diffusé à la classe (DIFF-3).
     pub sharing: bool,
+    /// Jeu repéré sur le poste (CLASS-5 à CLASS-7).
+    pub game: Option<GameHint>,
     /// Version de l'agent, connue depuis sa dernière connexion (MAJ-8).
     pub version: Option<String>,
     /// Poste d'une version trop ancienne pour la séance : il n'est là que
@@ -487,6 +491,9 @@ pub struct SessionView {
     #[ts(type = "number")]
     pub margin_ms: u64,
     pub screens_on: bool,
+    /// L'enseignant n'a pas coupé le repérage des jeux pour la séance
+    /// (CLASS-9).
+    pub games: bool,
     /// Restrictions posées sur toute la salle (SEL-2).
     pub pause_all: Option<String>,
     pub web_all: Option<WebPolicy>,

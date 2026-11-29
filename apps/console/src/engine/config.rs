@@ -1,5 +1,6 @@
 //! Configuration de l'établissement (SPEC.md, RECONF-6 à RECONF-8 ;
-//! IMPL.md, 7.6) : les salles, leurs plans et les listes communes.
+//! IMPL.md, 7.6) : les salles, leurs plans, les listes communes et le
+//! repérage des jeux (CLASS-9).
 //!
 //! La console qui porte le relais la tient : elle seule la modifie, la
 //! signe avec la clé d'établissement sous un numéro qui croît, et la
@@ -20,6 +21,10 @@ pub(super) struct Configuration {
     /// Listes communes de l'établissement (RECONF-8).
     #[serde(default)]
     pub common: Lists,
+    /// Repérage des jeux désactivé pour tout l'établissement (CLASS-9) ;
+    /// il est actif par défaut.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub games_off: bool,
 }
 
 impl Configuration {
@@ -41,7 +46,7 @@ fn room_mut<'a>(rooms: &'a mut [Room], id: &str) -> Result<&'a mut Room> {
 
 /// Applique une modification ; rend ce qu'en retient le journal d'audit
 /// (RECONF-5) : action et objet. Placer un poste n'y entre pas.
-fn apply(rooms: &mut Vec<Room>, common: &mut Lists, edit: &ConfigEdit) -> Result<Option<(String, String)>> {
+fn apply(rooms: &mut Vec<Room>, common: &mut Lists, games_off: &mut bool, edit: &ConfigEdit) -> Result<Option<(String, String)>> {
     Ok(match edit {
         ConfigEdit::CreateRoom { room, name, cols, rows } => {
             let name = name.trim();
@@ -113,6 +118,10 @@ fn apply(rooms: &mut Vec<Room>, common: &mut Lists, edit: &ConfigEdit) -> Result
             common.apps.retain(|l| &l.name != name);
             Some(("Liste commune d'applications supprimée".into(), name.clone()))
         }
+        ConfigEdit::SetGames { on } => {
+            *games_off = !on;
+            Some((if *on { "Repérage des jeux activé" } else { "Repérage des jeux désactivé" }.into(), "Tout l'établissement".into()))
+        }
     })
 }
 
@@ -124,20 +133,21 @@ fn refused_text(edit: &ConfigEdit) -> String {
         ConfigEdit::Place { .. } | ConfigEdit::Unplace { .. } => "Le poste n'a pas été déplacé".into(),
         ConfigEdit::SaveSiteList { name, .. } | ConfigEdit::SaveAppList { name, .. } => format!("La liste commune « {name} » n'a pas été enregistrée"),
         ConfigEdit::DeleteSiteList { name } | ConfigEdit::DeleteAppList { name } => format!("La liste commune « {name} » n'a pas été supprimée"),
+        ConfigEdit::SetGames { .. } => "Le repérage des jeux n'a pas été modifié".into(),
     }
 }
 
 impl Engine {
     /// Configuration enregistrée, si elle est signée par l'établissement ;
     /// sinon les salles d'avant la tranche 7 (`salles.json`).
-    pub(super) fn load_config(store: &Store, trust: Option<&Trust>) -> (Vec<Room>, Lists, Option<SignedConfig>) {
+    pub(super) fn load_config(store: &Store, trust: Option<&Trust>) -> (Configuration, Option<SignedConfig>) {
         if let (Some(c), Some(t)) = (store.config(), trust) {
             match Configuration::read(&c, t) {
-                Ok(body) => return (body.rooms, body.common, Some(c)),
+                Ok(body) => return (body, Some(c)),
                 Err(e) => log::warn!("configuration enregistrée écartée : {e:#}"),
             }
         }
-        (store.rooms(), Lists::default(), None)
+        (Configuration { rooms: store.rooms(), ..Default::default() }, None)
     }
 
     /// La configuration a changé sur la console qui la tient : nouveau
@@ -150,7 +160,8 @@ impl Engine {
             log::error!("configuration impossible à signer : la console ne détient pas la clé d'établissement");
             return;
         };
-        let body = serde_json::to_string(&Configuration { rooms: self.rooms.clone(), common: self.common.clone() }).expect("sérialisation de la configuration");
+        let body = Configuration { rooms: self.rooms.clone(), common: self.common.clone(), games_off: self.games_off };
+        let body = serde_json::to_string(&body).expect("sérialisation de la configuration");
         let c = etab.sign_config(self.config.as_ref().map_or(1, |c| c.serial + 1), body);
         if let Err(e) = self.store.save_config(&c) {
             log::error!("enregistrement de la configuration impossible : {e:#}");
@@ -191,7 +202,12 @@ impl Engine {
         }
         self.rooms = body.rooms;
         self.common = body.common;
+        let games_changed = self.games_off != body.games_off;
+        self.games_off = body.games_off;
         self.config = Some(c);
+        if games_changed {
+            self.games_changed(now_ms());
+        }
         if let Some(id) = self.awaited_room.take() {
             if self.rooms.iter().any(|r| r.id == id) {
                 self.room = Some(id);
@@ -213,8 +229,8 @@ impl Engine {
             let who = self.profile.as_ref().map(|p| p.teacher.clone()).unwrap_or_default();
             return self.apply_edit(&edit, &who, now_ms());
         }
-        let (mut rooms, mut common) = (self.rooms.clone(), self.common.clone());
-        apply(&mut rooms, &mut common, &edit)?;
+        let (mut rooms, mut common, mut games_off) = (self.rooms.clone(), self.common.clone(), self.games_off);
+        apply(&mut rooms, &mut common, &mut games_off, &edit)?;
         ensure!(self.link.is_some(), "Cette console n'est pas reliée au relais de l'établissement.");
         let id = self.next_id;
         self.next_id += 1;
@@ -224,8 +240,12 @@ impl Engine {
     }
 
     fn apply_edit(&mut self, edit: &ConfigEdit, who: &str, now: u64) -> Result<()> {
-        let audit = apply(&mut self.rooms, &mut self.common, edit)?;
+        let games_off = self.games_off;
+        let audit = apply(&mut self.rooms, &mut self.common, &mut self.games_off, edit)?;
         self.config_changed();
+        if games_off != self.games_off {
+            self.games_changed(now);
+        }
         if let Some((action, target)) = audit {
             self.audit_by(who, &action, &target, now);
         }
@@ -275,10 +295,16 @@ impl Engine {
         self.edit(ConfigEdit::DeleteAppList { name: name.into() })
     }
 
+    /// Repérage des jeux pour tout l'établissement (CLASS-9) : rôle
+    /// établissement.
+    pub fn set_etab_games(&mut self, on: bool) -> Result<()> {
+        self.edit(ConfigEdit::SetGames { on })
+    }
+
     /// Ce que l'interface dit de la configuration : son numéro, et qui la
     /// tient.
     pub(super) fn config_view(&self) -> ConfigView {
-        ConfigView { serial: self.config.as_ref().map_or(0, |c| c.serial), held_here: self.hosts_relay() }
+        ConfigView { serial: self.config.as_ref().map_or(0, |c| c.serial), held_here: self.hosts_relay(), games: !self.games_off }
     }
 }
 
