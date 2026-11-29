@@ -205,7 +205,7 @@ impl Engine {
         self.revocations = Some(r);
     }
 
-    fn console_name(&self, member: &str) -> String {
+    pub(super) fn console_name(&self, member: &str) -> String {
         self.consoles
             .iter()
             .find(|c| c.member == member)
@@ -272,7 +272,16 @@ impl Engine {
         }
         self.relay.joined = Some(addr.to_string());
         self.relay.error = None;
+        self.relay_newer = false;
         self.attach(link);
+    }
+
+    /// Console jointe : version du protocole du relais qui l'a admise. Plus
+    /// récente, la console n'est là que pour sa mise à jour (MAJ-10) ; dans
+    /// tous les cas, une mise à jour en cours reprend.
+    pub fn relay_protocol(&mut self, protocol: u16, now: u64) {
+        self.relay_newer = protocol > PROTOCOL_VERSION;
+        self.self_update_connected(now);
     }
 
     /// Console jointe : liaison au relais perdue, ou refusée avec ce motif.
@@ -281,6 +290,7 @@ impl Engine {
         self.link = None;
         self.relay.joined = None;
         self.relay.error = error;
+        self.relay_newer = false;
         self.online.clear();
         self.consoles.clear();
         self.pairing = None;
@@ -305,6 +315,9 @@ impl Engine {
                 connected: false,
                 paired_at_ms: at,
                 revoked: false,
+                version: None,
+                update: None,
+                update_warning: false,
             });
         };
         if let Some(c) = &me {
@@ -322,6 +335,11 @@ impl Engine {
         for r in &mut rows {
             r.connected = r.me || self.consoles.iter().any(|c| c.member == r.member);
             r.revoked = self.revocations.as_ref().is_some_and(|x| x.contains(&r.member));
+            r.version = if r.me { Some(CONSOLE_VERSION.into()) } else { self.consoles.iter().find(|c| c.member == r.member && !c.version.is_empty()).map(|c| c.version.clone()) };
+            if let Some((text, warning)) = self.console_update_text(&r.member).filter(|_| !r.me) {
+                r.update = Some(text);
+                r.update_warning = warning;
+            }
         }
         ConsolesView {
             holds_key: self.holds_key(),

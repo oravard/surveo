@@ -33,3 +33,4 @@ surveo-protocol = { workspace = true, features = ["ts"] }
 surveo-identity.workspace = true
 surveo-net.workspace = true
 surveo-platform.workspace = true
+surveo-update.workspace = true

@@ -15,7 +15,7 @@ use surveo_agent::comm::{CommHelp, CommView};
 use surveo_agent::core::{self, AgentSetup, SessionView, Ui};
 use surveo_agent::peda::{PanelView, RenduState};
 use surveo_agent::restrict::RestrictionsView;
-use surveo_console::engine::Engine;
+use surveo_console::engine::{Engine, CONSOLE_VERSION};
 use surveo_console::store::Store;
 use surveo_console::view::{ConsoleView, StationState};
 use surveo_console::{now_ms, DEFAULT_DURATION_MS};
@@ -92,7 +92,7 @@ async fn minimal_session_from_station_to_console() {
     let room = engine.create_room("B204", 6, 5).unwrap();
     let r = engine.relay_setup().unwrap();
     let relay = Relay::start(RelayConfig { identity: r.relay, trust: r.trust, port: 0, discovery: Some(DISCOVERY_PORT), revocations: None }).await.unwrap();
-    let local = relay.attach_console(&r.console, &r.name, &r.rights);
+    let local = relay.attach_console(&r.console, &r.name, &r.rights, &surveo_protocol::ConsoleInfo::default());
     engine.attach(Box::new(local.sender.clone()));
     let engine = Arc::new(Mutex::new(engine));
     let thumbs = Arc::new(AtomicUsize::new(0));
@@ -431,7 +431,7 @@ async fn an_older_station_updates_itself_after_the_session() {
     let r = engine.relay_setup().unwrap();
     let relay = Relay::start(RelayConfig { identity: r.relay, trust: r.trust, port: 0, discovery: None, revocations: None }).await.unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let local = relay.attach_console(&r.console, &r.name, &r.rights);
+    let local = relay.attach_console(&r.console, &r.name, &r.rights, &surveo_protocol::ConsoleInfo::default());
     engine.attach(Box::new(local.sender.clone()));
     let engine = Arc::new(Mutex::new(engine));
     {
@@ -495,7 +495,7 @@ async fn an_older_station_updates_itself_after_the_session() {
 
     // Une console sans le rôle enseignant n'est pas obéie (CONF-3), sauf
     // pour identifier un poste (SALLE-4) ou voir son écran (MULTI-8).
-    let mut other = relay.attach_console("console-technicien", "M. Petit", &[surveo_protocol::Right::Technician]);
+    let mut other = relay.attach_console("console-technicien", "M. Petit", &[surveo_protocol::Right::Technician], &surveo_protocol::ConsoleInfo::default());
     let cmd = surveo_protocol::Command::ListApps;
     other.sender.send(&surveo_protocol::FromConsole::Send { id: 4242, to: surveo_protocol::Target::All, cmd });
     let refusal = tokio::time::timeout(Duration::from_secs(5), async {
@@ -530,13 +530,15 @@ fn drive_counting(engine: Arc<Mutex<Engine>>, mut frames: tokio::sync::mpsc::Rec
         while let Some(f) = frames.recv().await {
             match f {
                 Frame::Text(t) => engine.lock().unwrap().handle(serde_json::from_str::<ToConsole>(&t).unwrap(), now_ms()),
-                Frame::Binary(b) => {
-                    if let Some((BinKind::Cast, member, payload)) = decode_console_frame(&b) {
+                Frame::Binary(b) => match decode_console_frame(&b) {
+                    Some((BinKind::Cast, member, payload)) => {
                         if engine.lock().unwrap().station_cast_frame(member, payload).is_some_and(|f| f.focus) {
                             focused.fetch_add(1, Ordering::Relaxed);
                         }
                     }
-                }
+                    Some((BinKind::Chunk, member, payload)) => engine.lock().unwrap().handle_chunk(member, payload, now_ms()),
+                    _ => {}
+                },
             }
         }
     });
@@ -563,7 +565,7 @@ async fn a_second_console_pairs_joins_the_relay_and_is_revoked() {
     let r = host.relay_setup().unwrap();
     let relay = Relay::start(RelayConfig { identity: r.relay, trust: r.trust, port: 0, discovery: None, revocations: None }).await.unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let local = relay.attach_console(&r.console, &r.name, &r.rights);
+    let local = relay.attach_console(&r.console, &r.name, &r.rights, &surveo_protocol::ConsoleInfo::default());
     host.attach(Box::new(local.sender.clone()));
     let host = Arc::new(Mutex::new(host));
     drive(host.clone(), local.frames);
@@ -593,7 +595,7 @@ async fn a_second_console_pairs_joins_the_relay_and_is_revoked() {
 
     // Elle se joint au relais, et voit le poste dans la séance de l'autre.
     let (me, trust, known) = joined.client_identity().unwrap();
-    let (ws, at) = remote::connect(&me, &trust, &known, 47964).await.unwrap();
+    let (ws, at, _) = remote::connect(&me, &trust, &known, CONSOLE_VERSION, 47964).await.unwrap();
     assert_eq!(at, addr);
     let (link, frames) = remote::link(ws);
     joined.relay_joined(&at, Box::new(link));
@@ -612,7 +614,7 @@ async fn a_second_console_pairs_joins_the_relay_and_is_revoked() {
     let member = row().unwrap().member;
     host.lock().unwrap().revoke_console(&member, now_ms()).unwrap();
     until("seconde console déconnectée", || row().is_some_and(|c| !c.connected && c.revoked)).await;
-    let Err(e) = remote::connect(&me, &trust, &[addr.clone()], 47964).await else { panic!("console retirée acceptée") };
+    let Err(e) = remote::connect(&me, &trust, &[addr.clone()], CONSOLE_VERSION, 47964).await else { panic!("console retirée acceptée") };
     assert!(e.to_string().contains("console retirée de l'établissement"), "{e:#}");
     let audit = host.lock().unwrap().view().audit.unwrap();
     assert!(audit.iter().any(|a| a.action == "Console appairée (enseignant)" && a.target == "Mme Martin"), "{audit:?}");
@@ -637,7 +639,7 @@ async fn a_joined_console_shares_the_rooms_of_the_relay_console() {
     let r = host.relay_setup().unwrap();
     let relay = Relay::start(RelayConfig { identity: r.relay, trust: r.trust, port: 0, discovery: None, revocations: None }).await.unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let local = relay.attach_console(&r.console, &r.name, &r.rights);
+    let local = relay.attach_console(&r.console, &r.name, &r.rights, &surveo_protocol::ConsoleInfo::default());
     host.attach(Box::new(local.sender.clone()));
     let host = Arc::new(Mutex::new(host));
     drive(host.clone(), local.frames);
@@ -648,7 +650,7 @@ async fn a_joined_console_shares_the_rooms_of_the_relay_console() {
     let mut tech = Engine::new(Store::new(tmp.join("console-2")), now_ms()).unwrap();
     tech.join_establishment(grant, secret, "M. Petit", &via, now_ms()).unwrap();
     let (me, trust, known) = tech.client_identity().unwrap();
-    let (ws, at) = remote::connect(&me, &trust, &known, 47965).await.unwrap();
+    let (ws, at, _) = remote::connect(&me, &trust, &known, CONSOLE_VERSION, 47965).await.unwrap();
     let (link, frames) = remote::link(ws);
     tech.relay_joined(&at, Box::new(link));
     let tech = Arc::new(Mutex::new(tech));
@@ -703,7 +705,7 @@ async fn a_second_console_joins_the_session_of_the_first() {
     let r = host.relay_setup().unwrap();
     let relay = Relay::start(RelayConfig { identity: r.relay, trust: r.trust, port: 0, discovery: None, revocations: None }).await.unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let local = relay.attach_console(&r.console, &r.name, &r.rights);
+    let local = relay.attach_console(&r.console, &r.name, &r.rights, &surveo_protocol::ConsoleInfo::default());
     host.attach(Box::new(local.sender.clone()));
     let host = Arc::new(Mutex::new(host));
     let host_focused = Arc::new(AtomicUsize::new(0));
@@ -732,7 +734,7 @@ async fn a_second_console_joins_the_session_of_the_first() {
     let mut other = Engine::new(Store::new(tmp.join("console-2")), now_ms()).unwrap();
     other.join_establishment(grant, secret, "Mme Martin", &via, now_ms()).unwrap();
     let (me, trust, known) = other.client_identity().unwrap();
-    let (ws, at) = remote::connect(&me, &trust, &known, 47968).await.unwrap();
+    let (ws, at, _) = remote::connect(&me, &trust, &known, CONSOLE_VERSION, 47968).await.unwrap();
     let (link, frames) = remote::link(ws);
     other.relay_joined(&at, Box::new(link));
     let other = Arc::new(Mutex::new(other));
@@ -768,6 +770,74 @@ async fn a_second_console_joins_the_session_of_the_first() {
     assert!(host.lock().unwrap().view().session.unwrap().guests.is_empty());
     let audit = host.lock().unwrap().view().audit.unwrap();
     assert!(audit.iter().any(|a| a.action == "Console jointe à la séance" && a.who == "Mme Martin"), "{audit:?}");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Mise à jour d'une console jointe à travers le relais réel (MAJ-9 à
+/// MAJ-12) : la console qui porte le relais propose sa version, la console
+/// jointe la vérifie, la tire et la garde prête, intacte ; une version
+/// proche attend que l'enseignant redémarre.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_joined_console_receives_the_version_of_the_relay_console() {
+    use surveo_console::engine::Package;
+    use surveo_console::remote;
+    use surveo_identity::release::{Product, ProjectKey, Release};
+    use surveo_protocol::{this_platform, ConsoleInfo, FileOffer, Right, UpdateOffer, CHUNK_SIZE};
+    let tmp = std::env::temp_dir().join(format!("surveo-e2e-{}", random_id()));
+    let mut host = Engine::new(Store::new(tmp.join("console")), now_ms()).unwrap();
+    host.create_establishment("Lycée test", "M. Durand").unwrap();
+    host.create_room("B204", 6, 5).unwrap();
+
+    // La console qui porte le relais livre une version plus récente, signée.
+    let key = ProjectKey::generate();
+    let data: Vec<u8> = (0..3 * CHUNK_SIZE as usize + 17).map(|i| (i % 251) as u8).collect();
+    let program = tmp.join("surveo-console-99.0.0");
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(&program, &data).unwrap();
+    let sha = surveo_platform::files::sha256_hex(&data);
+    let signed = key.sign(&Release::new(Product::Console, &this_platform(), "99.0.0", data.len() as u64, &sha));
+    let file = FileOffer { id: "maj-console-99.0.0".into(), name: "surveo-console".into(), size: data.len() as u64, sha256: sha };
+    let offer = UpdateOffer { manifest: signed.manifest, sig: signed.sig, file };
+    host.set_packages(vec![Package { product: Product::Console, platform: this_platform(), version: "99.0.0".into(), offer, path: program }], vec![]);
+
+    let r = host.relay_setup().unwrap();
+    let relay = Relay::start(RelayConfig { identity: r.relay, trust: r.trust, port: 0, discovery: None, revocations: None }).await.unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let me = ConsoleInfo { version: CONSOLE_VERSION.into(), platform: this_platform() };
+    let local = relay.attach_console(&r.console, &r.name, &r.rights, &me);
+    host.attach(Box::new(local.sender.clone()));
+    let host = Arc::new(Mutex::new(host));
+    drive(host.clone(), local.frames);
+
+    let code = host.lock().unwrap().start_pairing(&[Right::Teacher], now_ms()).unwrap();
+    let (grant, secret, via) = remote::pair(&code, "Mme Martin", Some(&addr), CONSOLE_VERSION, 47969).await.unwrap();
+    let mut joined = Engine::new(Store::new(tmp.join("console-2")), now_ms()).unwrap();
+    joined.join_establishment(grant, secret, "Mme Martin", &via, now_ms()).unwrap();
+    joined.enable_self_update(key.verifying_key());
+    let (id, trust, known) = joined.client_identity().unwrap();
+    let (ws, at, protocol) = remote::connect(&id, &trust, &known, CONSOLE_VERSION, 47969).await.unwrap();
+    let (link, frames) = remote::link(ws);
+    joined.relay_joined(&at, Box::new(link));
+    joined.relay_protocol(protocol, now_ms());
+    let joined = Arc::new(Mutex::new(joined));
+    drive(joined.clone(), frames);
+
+    // Elle la reçoit, la tire et la garde prête : même protocole, elle
+    // attend l'enseignant.
+    let banner = || joined.lock().unwrap().view().console_update;
+    until("version de la console prête", || banner().is_some_and(|b| b.can_restart)).await;
+    assert_eq!(banner().unwrap().text, "Version 99.0.0 de la console prête");
+    let row = || host.lock().unwrap().view().consoles.unwrap().consoles.into_iter().find(|c| c.name == "Mme Martin").unwrap();
+    until("mise à jour prête vue de la console qui porte le relais", || row().update.is_some_and(|u| u.contains("prête"))).await;
+    assert_eq!(row().version.as_deref(), Some(CONSOLE_VERSION));
+    assert!(joined.lock().unwrap().take_install().is_none(), "rien sans l'enseignant");
+    joined.lock().unwrap().restart_for_update().unwrap();
+    let ready = joined.lock().unwrap().take_install().unwrap();
+    assert_eq!(std::fs::read(&ready.path).unwrap(), data, "arrivée intacte");
+    until("installation annoncée", || row().update.is_some_and(|u| u.contains("installation"))).await;
+    let audit = host.lock().unwrap().view().audit.unwrap();
+    assert!(audit.iter().any(|a| a.action == "Mise à jour de la console en 99.0.0 proposée" && a.target == "console de Mme Martin"), "{audit:?}");
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

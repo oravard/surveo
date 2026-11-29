@@ -10,10 +10,12 @@
 //! un intermédiaire qui ouvrirait deux sessions TLS ne pourrait pas faire
 //! accepter une signature d'une session sur l'autre.
 //!
-//! Versions (SPEC.md, MAJ-6) : un poste d'une version plus ancienne du
-//! protocole, à partir de [`MIN_UPDATABLE_PROTOCOL`], est accepté pour sa
-//! seule mise à jour ; un poste plus récent que le relais est refusé. Cet
-//! échange garde donc sa forme d'une version à l'autre.
+//! Versions (SPEC.md, MAJ-6, MAJ-10) : un poste d'une version plus
+//! ancienne du protocole, à partir de [`MIN_UPDATABLE_PROTOCOL`], est
+//! accepté pour sa seule mise à jour, de même qu'une console jointe à
+//! partir de [`MIN_UPDATABLE_CONSOLE_PROTOCOL`] ; un poste ou une console
+//! plus récents que le relais sont refusés. Cet échange garde donc sa
+//! forme d'une version à l'autre.
 //!
 //! Une nouvelle console, qui n'a pas encore de certificat, répond au défi
 //! par une demande d'appairage (IMPL.md, 6.4) : le relais la remet à la
@@ -26,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use surveo_identity::pairing::{Exchange, PairGrant, PairRequest};
 use surveo_identity::{new_nonce, verify_hex, Credential, Identity, Role, Trust, Verified};
-use surveo_protocol::{AgentInfo, PairStep, MIN_UPDATABLE_PROTOCOL, PROTOCOL_VERSION};
+use surveo_protocol::{AgentInfo, ConsoleInfo, PairStep, MIN_UPDATABLE_CONSOLE_PROTOCOL, MIN_UPDATABLE_PROTOCOL, PROTOCOL_VERSION};
 use tokio::net::TcpStream;
 
 /// Délai d'établissement d'une connexion TCP.
@@ -45,6 +47,9 @@ enum Handshake {
         sig: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         info: Option<AgentInfo>,
+        /// Version d'une console (MAJ-9), depuis le protocole 10.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        console: Option<ConsoleInfo>,
     },
     AuthOk { sig: String },
     Denied { reason: String },
@@ -73,12 +78,30 @@ pub async fn connect(addr: &str, me: &Identity, trust: &Trust, info: Option<&Age
 /// [`connect`] en se présentant avec la version `protocol` du protocole
 /// (essais).
 pub async fn connect_as(addr: &str, me: &Identity, trust: &Trust, info: Option<&AgentInfo>, protocol: u16) -> Result<(ClientWs, Verified)> {
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, connect_inner(addr, me, trust, info, protocol))
+    let (ws, relay, _) = connect_full(addr, me, trust, info, None, protocol).await?;
+    Ok((ws, relay))
+}
+
+/// Connexion d'une console jointe, qui dit sa version (MAJ-9). Rend aussi
+/// la version du protocole du relais : plus récente, la console n'est
+/// admise que pour sa mise à jour (MAJ-10).
+pub async fn connect_console(addr: &str, me: &Identity, trust: &Trust, console: &ConsoleInfo) -> Result<(ClientWs, Verified, u16)> {
+    connect_console_as(addr, me, trust, console, PROTOCOL_VERSION).await
+}
+
+/// [`connect_console`] en se présentant avec la version `protocol` du
+/// protocole (essais).
+pub async fn connect_console_as(addr: &str, me: &Identity, trust: &Trust, console: &ConsoleInfo, protocol: u16) -> Result<(ClientWs, Verified, u16)> {
+    connect_full(addr, me, trust, None, Some(console), protocol).await
+}
+
+async fn connect_full(addr: &str, me: &Identity, trust: &Trust, info: Option<&AgentInfo>, console: Option<&ConsoleInfo>, protocol: u16) -> Result<(ClientWs, Verified, u16)> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, connect_inner(addr, me, trust, info, console, protocol))
         .await
         .map_err(|_| anyhow!("pas de réponse du relais {addr}"))?
 }
 
-async fn connect_inner(addr: &str, me: &Identity, trust: &Trust, info: Option<&AgentInfo>, protocol: u16) -> Result<(ClientWs, Verified)> {
+async fn connect_inner(addr: &str, me: &Identity, trust: &Trust, info: Option<&AgentInfo>, console: Option<&ConsoleInfo>, protocol: u16) -> Result<(ClientWs, Verified, u16)> {
     let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
         .await
         .map_err(|_| anyhow!("relais {addr} injoignable"))?
@@ -88,15 +111,21 @@ async fn connect_inner(addr: &str, me: &Identity, trust: &Trust, info: Option<&A
     let ekm: [u8; 32] = tls_stream.get_ref().1.export_keying_material([0u8; 32], EKM_LABEL, None)?;
     let (mut ws, _) = tokio_tungstenite::client_async("ws://surveo-relay/", tls_stream).await?;
 
-    let (relay_cred, relay_nonce) = match recv_json(&mut ws).await? {
+    let (relay_cred, relay_nonce, relay_v) = match recv_json(&mut ws).await? {
         Handshake::Hello { v, credential, nonce } => {
             // Un poste se présente quel que soit le relais : un relais plus
             // récent le mettra à jour, un plus ancien le refusera et le
-            // signalera à sa console.
-            if v != protocol && info.is_none() {
+            // signalera à sa console. Une console jointe se présente à un
+            // relais plus récent, qui la mettra à jour (MAJ-10).
+            if v < protocol && console.is_some() {
+                bail!(Refused(format!(
+                    "la console qui porte le relais est d'une version plus ancienne (protocole {v}, cette console {protocol}) : installer sur la console qui porte le relais la même version que celle-ci"
+                )));
+            }
+            if v != protocol && info.is_none() && !(v > protocol && console.is_some()) {
                 bail!(Refused(format!("relais d'une autre version du protocole ({v}, attendu {protocol})")));
             }
-            (credential, nonce)
+            (credential, nonce, v)
         }
         Handshake::Denied { reason } => bail!(Refused(reason)),
         other => bail!("le relais n'a pas ouvert l'authentification ({other:?})"),
@@ -114,6 +143,7 @@ async fn connect_inner(addr: &str, me: &Identity, trust: &Trust, info: Option<&A
         nonce: my_nonce.clone(),
         sig,
         info: info.cloned(),
+        console: console.cloned(),
     };
     send_json(&mut ws, &auth).await?;
 
@@ -125,17 +155,24 @@ async fn connect_inner(addr: &str, me: &Identity, trust: &Trust, info: Option<&A
         Handshake::Denied { reason } => bail!(Refused(reason)),
         other => bail!("réponse inattendue du relais : {other:?}"),
     }
-    Ok((ws, relay))
+    Ok((ws, relay, relay_v))
 }
 
 /// Versions admises par un relais de protocole `current` : la sienne, et
-/// pour un poste celles qu'il sait mettre à jour, à partir de `min`
-/// (MAJ-6).
-fn admit(role: Role, v: u16, current: u16, min: u16) -> Result<()> {
+/// celles qu'il sait mettre à jour, à partir de `agents` pour un poste
+/// (MAJ-6) et de `consoles` pour une console (MAJ-10).
+fn admit(role: Role, v: u16, current: u16, agents: u16, consoles: u16) -> Result<()> {
+    let console = role == Role::Console;
+    if v > current && console {
+        bail!("console d'une version plus récente que celle qui porte le relais (protocole {v}, relais {current}) : installer la même version sur la console qui porte le relais");
+    }
     if v > current {
         bail!("poste d'une version plus récente que la console (protocole {v}, console {current}) : installer la même version sur la console");
     }
-    if v < current && !(role == Role::Agent && v >= min) {
+    if v < current && console && v < consoles {
+        bail!("console d'une version incompatible (protocole {v}, attendu {current}) : installer sur cette console la même version que la console qui porte le relais");
+    }
+    if v < current && !console && !(role == Role::Agent && v >= agents) {
         bail!("version incompatible (protocole {v}, attendu {current}) : installer sur ce poste la même version que la console");
     }
     Ok(())
@@ -162,8 +199,10 @@ pub struct Accepted {
     pub ws: ServerWs,
     pub peer: Verified,
     pub info: Option<AgentInfo>,
+    /// Version d'une console (MAJ-9).
+    pub console: Option<ConsoleInfo>,
     /// Version du protocole du client : plus ancienne que celle du relais
-    /// pour un poste à mettre à jour.
+    /// pour un poste ou une console à mettre à jour.
     pub protocol: u16,
 }
 
@@ -185,8 +224,8 @@ async fn accept_inner(tcp: TcpStream, acceptor: &tokio_rustls::TlsAcceptor, me: 
     let my_nonce = new_nonce();
     send_json(&mut ws, &Handshake::Hello { v: PROTOCOL_VERSION, credential: me.credential.clone(), nonce: my_nonce.clone() })
         .await?;
-    let (v, credential, nonce, sig, info) = match recv_json(&mut ws).await? {
-        Handshake::Auth { v, credential, nonce, sig, info } => (v, credential, nonce, sig, info),
+    let (v, credential, nonce, sig, info, console) = match recv_json(&mut ws).await? {
+        Handshake::Auth { v, credential, nonce, sig, info, console } => (v, credential, nonce, sig, info, console),
         Handshake::Pair { v, spake } => {
             let refusal = if v != PROTOCOL_VERSION {
                 Some(format!("console d'une autre version (protocole {v}, relais {PROTOCOL_VERSION}) : installer la même version que la console de l'établissement"))
@@ -206,7 +245,7 @@ async fn accept_inner(tcp: TcpStream, acceptor: &tokio_rustls::TlsAcceptor, me: 
     };
     let who = format!("{} ({})", credential.cert.member, credential.cert.etab);
     let checked = (|| {
-        admit(credential.cert.role, v, PROTOCOL_VERSION, MIN_UPDATABLE_PROTOCOL)?;
+        admit(credential.cert.role, v, PROTOCOL_VERSION, MIN_UPDATABLE_PROTOCOL, MIN_UPDATABLE_CONSOLE_PROTOCOL)?;
         let peer = credential.verify(trust)?;
         verify_hex(&peer.key, &auth_message("client", &ekm, &my_nonce, &nonce), &sig)
             .map_err(|_| anyhow!("signature du client invalide"))?;
@@ -223,7 +262,7 @@ async fn accept_inner(tcp: TcpStream, acceptor: &tokio_rustls::TlsAcceptor, me: 
         Ok(peer) => {
             let reply = me.sign(&auth_message("relay", &ekm, &nonce, &my_nonce));
             send_json(&mut ws, &Handshake::AuthOk { sig: reply }).await?;
-            Ok(Incoming::Member(Accepted { ws, peer, info, protocol: v }))
+            Ok(Incoming::Member(Accepted { ws, peer, info, console, protocol: v }))
         }
         Err(e) => {
             let _ = send_json(&mut ws, &Handshake::Denied { reason: e.to_string() }).await;
@@ -304,11 +343,19 @@ mod tests {
     #[test]
     fn older_stations_are_admitted_for_their_update_only() {
         // Relais de protocole 7, qui sait mettre à jour à partir du 5.
-        assert!(admit(Role::Agent, 7, 7, 5).is_ok());
-        assert!(admit(Role::Agent, 5, 7, 5).is_ok());
-        assert!(admit(Role::Agent, 4, 7, 5).unwrap_err().to_string().contains("installer sur ce poste"));
-        assert!(admit(Role::Agent, 8, 7, 5).unwrap_err().to_string().contains("plus récente que la console"));
-        // Une console plus ancienne n'a pas de mise à jour à recevoir ici.
-        assert!(admit(Role::Console, 6, 7, 5).is_err());
+        assert!(admit(Role::Agent, 7, 7, 5, 6).is_ok());
+        assert!(admit(Role::Agent, 5, 7, 5, 6).is_ok());
+        assert!(admit(Role::Agent, 4, 7, 5, 6).unwrap_err().to_string().contains("installer sur ce poste"));
+        assert!(admit(Role::Agent, 8, 7, 5, 6).unwrap_err().to_string().contains("plus récente que la console"));
+    }
+
+    #[test]
+    fn older_consoles_are_admitted_for_their_update_only() {
+        // Relais de protocole 12, qui sait mettre à jour une console à partir du 10.
+        assert!(admit(Role::Console, 12, 12, 5, 10).is_ok());
+        assert!(admit(Role::Console, 10, 12, 5, 10).is_ok());
+        assert!(admit(Role::Console, 9, 12, 5, 10).unwrap_err().to_string().contains("installer sur cette console"));
+        let newer = admit(Role::Console, 13, 12, 5, 10).unwrap_err().to_string();
+        assert!(newer.contains("installer la même version sur la console qui porte le relais"), "{newer}");
     }
 }

@@ -9,4 +9,12 @@ me: boolean, connected: boolean,
 /**
  * Appairée par cette console, à cette date.
  */
-paired_at_ms: number | null, revoked: boolean, };
+paired_at_ms: number | null, revoked: boolean, 
+/**
+ * Version de la console, si elle est connue (MAJ-12).
+ */
+version: string | null, 
+/**
+ * Où en est sa mise à jour, et si c'est un souci.
+ */
+update: string | null, update_warning: boolean, };

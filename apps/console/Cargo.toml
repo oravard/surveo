@@ -35,6 +35,7 @@ surveo-identity.workspace = true
 surveo-net.workspace = true
 surveo-relay-core.workspace = true
 surveo-platform.workspace = true
+surveo-update.workspace = true
 
 [dev-dependencies]
 surveo-agent = { path = "../agent" }

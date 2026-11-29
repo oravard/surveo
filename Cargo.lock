@@ -4352,7 +4352,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "surveo-agent"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4365,6 +4365,7 @@ dependencies = [
  "surveo-net",
  "surveo-platform",
  "surveo-protocol",
+ "surveo-update",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -4374,7 +4375,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-console"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4390,6 +4391,7 @@ dependencies = [
  "surveo-platform",
  "surveo-protocol",
  "surveo-relay-core",
+ "surveo-update",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -4399,7 +4401,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-identity"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4416,7 +4418,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-net"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -4435,7 +4437,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-platform"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -4456,7 +4458,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-protocol"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4465,7 +4467,7 @@ dependencies = [
 
 [[package]]
 name = "surveo-relay-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -4477,6 +4479,19 @@ dependencies = [
  "surveo-protocol",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "surveo-update"
+version = "0.10.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "serde",
+ "surveo-identity",
+ "surveo-platform",
+ "surveo-protocol",
+ "tokio",
 ]
 
 [[package]]

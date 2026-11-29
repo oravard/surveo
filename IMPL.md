@@ -14,7 +14,7 @@ par les identifiants de règles.
 | 1. Maquette | `maquette/console-surveo.html`, validée (SPEC.md, 9.10) | Fait |
 | 2. Prototypes techniques | Lever les risques techniques un par un (ci-dessous) | Fait |
 | 3. Architecture | Composants, protocole, organisation du code, à partir des résultats de la phase 2 | Validée ([Architecture](#architecture)) ; questions ouvertes reportées au développement |
-| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 9 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance), [7.5](#75-mises-à-jour), [6.4](#64-appairer-une-console), [7.6](#76-reconfiguration-dune-salle), [4.2](#42-voir-un-écran-en-grand), [6.5](#65-plusieurs-consoles-sur-une-séance)) |
+| 4. Développement | Par incréments complets, en commençant par une séance minimale | En cours : tranches 1 à 10 faites ([1.2](#12-séance-minimale), [2.2](#22-maîtrise-en-séance), [3.1](#31-pédagogie-en-séance), [4.1](#41-communication-en-séance), [7.5](#75-mises-à-jour), [6.4](#64-appairer-une-console), [7.6](#76-reconfiguration-dune-salle), [4.2](#42-voir-un-écran-en-grand), [6.5](#65-plusieurs-consoles-sur-une-séance), [7.7](#77-mise-à-jour-des-consoles)) |
 
 ### Phase 2 — prototypes techniques
 
@@ -110,9 +110,10 @@ les interfaces en TypeScript (VISION.md §8).
   par la clé d'établissement Ed25519, lié à une valeur exportée de la
   session TLS (6.1). Un membre d'un autre établissement est refusé et
   journalisé (CONF-3). Un poste d'une version plus ancienne du protocole
-  est accepté pour sa seule mise à jour (MAJ-6) : l'authentification et
-  les messages de la mise à jour gardent leur forme d'une version à
-  l'autre (7.5).
+  est accepté pour sa seule mise à jour (MAJ-6), de même qu'une console
+  jointe à partir du protocole 10 (MAJ-10) : l'authentification et les
+  messages de la mise à jour gardent leur forme d'une version à l'autre
+  (7.5, 7.7).
 - **Deux types de trames** :
   - **messages de contrôle** typés, sérialisés par `serde` (JSON au
     prototype ; choix du format compact à trancher, voir questions
@@ -288,6 +289,7 @@ communes :
 | `surveo-net` | `crates/` | WebSocket sur TLS, authentification mutuelle liée à la session TLS, recherche du relais sur le réseau local. |
 | `surveo-relay-core` | `crates/` | Moteur du relais, autonome ou embarqué dans la console (7.4). |
 | `surveo-platform` | `crates/` | Capacités par OS : capture d'écran, démarrage de session, proxy de l'utilisateur, applications de la session, fichiers de l'utilisateur (Documents, ouverture), dossiers. |
+| `surveo-update` | `crates/` | Mise à jour d'un programme par le relais, commune à l'agent et à la console jointe : version proposée vérifiée, tirée et gardée prête ; remplacement de l'exécutable et relance ; verrou d'instance (7.5, 7.7). |
 | `surveo-agent` | `apps/agent/` | Agent du poste élève : un cœur sans interface (`lib`) et l'application Tauri (`main`). |
 | `surveo-console` | `apps/console/` | Console : un cœur sans interface (`lib`, dont la liaison d'une console jointe au relais d'une autre, la configuration de l'établissement et plusieurs consoles sur une séance), l'application Tauri qui embarque le relais ou se joint à celui de l'établissement (`main`). |
 
@@ -308,8 +310,8 @@ avec l'étape 13 ; le moteur est déjà le même.
   l'agent et la console pour Linux et pour Windows (compilés depuis
   Fedora, cible `x86_64-pc-windows-gnu`), et assemble dans `dist/` une
   archive par système, avec la notice d'essai (`scripts/LISEZMOI.txt`),
-  les agents des deux systèmes signés par la clé du projet
-  (`mises-a-jour/`, 7.5) et les empreintes SHA-256.
+  les agents et les consoles des deux systèmes signés par la clé du
+  projet (`mises-a-jour/`, 7.5, 7.7) et les empreintes SHA-256.
 
 ### Ordre de réalisation (phase 4)
 
@@ -361,8 +363,9 @@ les agents se mettent à jour par la console (7.5).
    ([6.5](#65-plusieurs-consoles-sur-une-séance)) : responsable de
    séance, les autres consoles observent et agissent selon leurs rôles
    (chap. 6).
-10. **Mise à jour des consoles** : une console jointe reçoit la version
-    de celle qui porte le relais (chap. 7).
+10. **Mise à jour des consoles** — fait
+    ([7.7](#77-mise-à-jour-des-consoles)) : une console jointe reçoit la
+    version de celle qui porte le relais (chap. 7).
 11. **IA** : classifieurs locaux, IA générative via le relais (chap. 5).
 12. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
     (chap. 8).
@@ -461,6 +464,16 @@ s'éclaircira en avançant).
   demandent leurs actions par le relais, comme pour la configuration
   (7.6), et reçoivent d'elle l'état de la séance. Seule la vue en grand
   part directement vers le poste, qui tient un bail par console (6.5).
+- 29 novembre 2026, à l'étape 10, choix de l'utilisateur : une console
+  qui ne peut plus travailler avec le relais installe sa mise à jour dès
+  qu'elle est prête, hors séance ; une console d'une version proche
+  propose de redémarrer, sinon l'installe à son lancement suivant ; les
+  consoles ne sont jamais figées ; une console jointe plus récente est
+  refusée avec le remède (SPEC.md, 7.9). Réalisation : la console qui
+  porte le relais livre sa propre version, signée par la clé du projet,
+  par des messages entre consoles à forme figée ; la console jointe la
+  vérifie et l'installe avec le code de mise à jour de l'agent, sorti
+  dans le crate `surveo-update` (7.7).
 
 ### Questions ouvertes
 
@@ -1832,7 +1845,7 @@ les agents 0.5 se mettent à jour par la console 0.6 (7.5).
 et 5 du chapitre 6 de SPEC.md. Hors de la tranche : la configuration
 partagée (RECONF, plans et listes communes, tranche 7, 7.6), plusieurs
 consoles sur une même séance (MULTI-1 à MULTI-4, tranche 9, 6.5) et la
-mise à jour des consoles (étape 10). L'appairage par un technicien sans le rôle
+mise à jour des consoles (étape 10, 7.7). L'appairage par un technicien sans le rôle
 établissement reste une question ouverte (SPEC.md, 6.10).
 
 **Code et échange** (`crates/surveo-identity/src/pairing.rs`) : le code
@@ -1983,7 +1996,7 @@ jour par la console 0.9 (7.5).
 6 de SPEC.md. Les outils techniques (ROLE-4) n'existant pas encore, une
 console jointe du seul rôle technicien observe. Hors de la tranche : la
 reprise de la séance par une autre console (question ouverte, SPEC.md
-6.10) et la mise à jour des consoles (étape 10).
+6.10) et la mise à jour des consoles (étape 10, 7.7).
 
 **Principe** : la console responsable, celle qui a ouvert la séance,
 reste seule à commander les postes et à tenir l'état de la séance. Les
@@ -2493,7 +2506,7 @@ dernière fois (SPEC.md, 7.9).
 
 **Règles couvertes** : MAJ-1 pour les agents, MAJ-2 à MAJ-8 ; critères
 6, 7, 9 et 10 du chapitre 7 de SPEC.md. Hors de la tranche : la mise à
-jour des consoles (MAJ-1, étape 10) et le mode déployé par
+jour des consoles (MAJ-1, MAJ-9, étape 10, 7.7) et le mode déployé par
 l'établissement (MODE-1, étape 13). Depuis la tranche 6, seule la
 console qui porte le relais propose les mises à jour (RELAIS-7).
 
@@ -2550,7 +2563,8 @@ test fixe leur JSON (`update_messages_keep_their_shape`).
 - Un poste d'une version plus ancienne du protocole ne rejoint pas la
   séance et n'est visé par aucune action de séance (MAJ-6).
 
-**Agent** (`apps/agent/src/update.rs`, `setup.rs`) :
+**Agent** (`crates/surveo-update`, commun avec la console jointe depuis
+l'étape 10, 7.7 ; `apps/agent/src/core.rs`) :
 
 - À l'offre, il vérifie la signature avec la clé du projet, que la
   version est faite pour son système et plus récente que la sienne, et
@@ -2564,7 +2578,7 @@ test fixe leur JSON (`update_messages_keep_their_shape`).
   séance, ou au démarrage, avant toute connexion (MAJ-4). Il annonce
   d'abord l'installation à la console, après ce qui attendait d'être
   envoyé.
-- Installation (`install_update`, sans droits d'administration, MAJ-3) :
+- Installation (`surveo_update::install`, sans droits d'administration, MAJ-3) :
   l'exécutable en cours est renommé (`surveo-agent.old`, ce que Windows
   permet pour un programme qui tourne), le nouveau prend sa place et se
   lance avec les mêmes options, plus `--apres-mise-a-jour`. Si la
@@ -2618,8 +2632,7 @@ dans la seconde et le poste revient en 0.5.1.
 
 - Windows : le remplacement de l'exécutable en cours et la relance n'ont
   pas encore été éprouvés sur un vrai poste Windows.
-- La console ne se met pas à jour elle-même (étape 10). Une mise à jour
-  ne remplace que l'exécutable de l'agent : une version qui aurait
+- Une mise à jour ne remplace que l'exécutable de l'agent : une version qui aurait
   besoin d'un autre fichier (une autre `WebView2Loader.dll`) devrait le
   livrer autrement.
 - La clé du projet n'a pas de remplaçante : perdue, il faudrait inscrire
@@ -2643,7 +2656,7 @@ et les listes communes, entre consoles ; SALLE-2 d'une console à
 l'autre. Hors de la tranche : la configuration de poste poussée aux
 agents et le changement de relais (RECONF-1 à RECONF-3, étape 13),
 plusieurs consoles sur une séance (MULTI-1 à MULTI-4, tranche 9, 6.5), la mise
-à jour des consoles (étape 10). Le découpage est consigné dans les
+à jour des consoles (étape 10, 7.7). Le découpage est consigné dans les
 décisions (Architecture, SPEC.md 7.9).
 
 **Configuration signée** (`crates/surveo-identity`, `SignedConfig`) :
@@ -2742,6 +2755,180 @@ la même configuration.
 - Le journal d'audit reste propre à chaque console : une modification
   demandée par une console jointe est consignée chez celle qui porte le
   relais.
+
+### 7.7 Mise à jour des consoles
+
+Dixième tranche de la phase 4. Version 0.10.0, protocole 10 : une
+console 0.9 et une console 0.10 se refusent ; les agents 0.5 à 0.9 se
+mettent à jour par la console 0.10 (7.5). La 0.10 est la première
+console qui se met à jour : elle s'installe à la main une dernière fois
+sur chaque console (SPEC.md, 7.9).
+
+**Règles couvertes** : MAJ-1 pour les consoles, MAJ-9 à MAJ-12 ;
+critères 11 à 13 du chapitre 7 de SPEC.md. Hors de la tranche : la
+livraison des versions par un relais d'établissement autonome (question
+ouverte, SPEC.md 7.10, étape 13).
+
+**Principe** : la console qui porte le relais livre sa propre version à
+chaque console jointe plus ancienne de son système, comme elle livre
+l'agent aux postes ; la console jointe la vérifie avec la clé du projet,
+la tire morceau par morceau et décide elle-même quand l'installer. Le
+code qui vérifie, tire et installe est celui de l'agent, sorti dans le
+crate `surveo-update`.
+
+**Versions qui se parlent** (`surveo-net`, `handshake.rs`) : une console
+jointe se présente avec sa version et son système (`ConsoleInfo`, champ
+facultatif de l'authentification). Le relais l'admet pour sa seule mise
+à jour si son protocole est plus ancien que le sien, à partir de
+`MIN_UPDATABLE_CONSOLE_PROTOCOL` (10) ; une console plus ancienne est
+refusée (« installer sur cette console la même version que la console
+qui porte le relais »). Une console jointe qui reçoit le défi d'un
+relais plus ancien que lui-même s'arrête là et le dit (« la console qui
+porte le relais est d'une version plus ancienne… : installer sur la
+console qui porte le relais la même version que celle-ci ») ; d'un
+relais plus récent, elle se présente quand même. `connect_console` rend
+la version du protocole du relais.
+
+**Protocole 10** (`crates/surveo-protocol`) : `ConsolePresence` porte la
+version, le système et le protocole de chaque console connectée.
+`FromConsole::Update { to, msg }` et `ToConsole::Update { from, msg }`
+portent un `ConsoleUpdate` : `Offer` (la version signée), `Refused`,
+`Fetch` (un morceau), `Updating` (prête, en installation, échouée). Ces
+messages, `ConsoleInfo` et les trames `Chunk` entre consoles ont une
+forme figée depuis le protocole 10 ; un test fixe leur JSON
+(`console_update_messages_keep_their_shape`).
+
+**Relais** (`crates/surveo-relay-core`) : il remet une proposition et
+les morceaux de la seule console qui l'embarque à une console jointe, et
+les demandes d'une console jointe à elle seule. À une console d'un
+protocole plus ancien, il ne remet que `ToConsole::Update` et les
+morceaux qui lui sont destinés : ni liste des postes, ni configuration,
+ni message d'une autre console, ni miniature ; et il ignore tout ce
+qu'elle envoie d'autre. Les autres consoles la voient dans la liste des
+consoles connectées, avec sa version.
+
+**Console qui porte le relais** (`apps/console/src/engine/update.rs`) :
+
+- Au démarrage, elle lit dans `mises-a-jour/` la console de sa version
+  pour chaque système, vérifiée comme l'agent (signature, version,
+  taille et empreinte). Une console jointe n'y lit rien.
+- À chaque changement des consoles connectées, et chaque seconde, elle
+  propose sa version à chaque console jointe plus ancienne de même
+  système, une fois par connexion, que l'une ou l'autre soit en séance
+  ou non, et quel que soit le réglage des versions des postes (MAJ-9).
+  Elle sert les morceaux demandés depuis le fichier livré.
+- Elle suit l'avancement de chaque console jointe (proposée,
+  téléchargement, prête, installation, refusée, échouée) et la dit dans
+  la carte « Consoles de l'établissement », avec la version de chaque
+  console ; une console d'un protocole plus ancien, sans version à lui
+  livrer, s'y lit « Version 0.10.1 trop ancienne : installez la console
+  0.10.2 sur ce poste ».
+- Elle consigne la proposition, le refus, l'échec, et la nouvelle
+  version d'une console qui revient (« Console mise à jour en 0.10.1
+  (était en 0.10.0) », sur la « console de Mme Martin ») ; un refus ou
+  un échec est aussi dit à l'enseignant (MAJ-12).
+
+**Console jointe** (`apps/console/src/engine/selfupdate.rs`) :
+
+- Elle confie la proposition à `surveo_update::Updater` pour le produit
+  console : signature du projet, système, version plus récente, fichier
+  conforme à la version signée ; un refus est renvoyé avec le motif. La
+  version est tirée dans `maj/` de son dossier, vérifiée, et gardée
+  prête avec sa description signée, revérifiée au lancement suivant.
+- Elle sait par la connexion si le relais parle un protocole plus
+  récent. Alors elle n'ouvre pas de séance (« Cette console doit
+  d'abord être mise à jour… ») et installe la version dès qu'elle est
+  prête. Sinon, un bandeau propose « Redémarrer pour l'installer », et
+  la version s'installe au lancement suivant, avant que la fenêtre
+  s'ouvre. Jamais pendant une séance dont elle est responsable ou à
+  laquelle elle est jointe : la version attend sa fin (MAJ-11).
+- L'installation est celle de l'agent (`surveo_update::install`) :
+  l'exécutable en cours est mis de côté, le nouveau se lance avec les
+  mêmes options et `--apres-mise-a-jour`, attend le verrou
+  `console.lock` que l'ancienne rend en s'arrêtant, et efface l'ancien
+  exécutable. Si la nouvelle version s'arrête dans les 3 s, l'ancienne
+  reprend sa place, l'échec est dit et la version oubliée : la console
+  qui porte le relais la reproposera à la connexion suivante. Une seule
+  installation à la fois.
+- Le verrou `console.lock` est nouveau : une console qui le trouve pris
+  hors d'une mise à jour tourne quand même, comme avant.
+
+**Interface** : sous la barre du haut, dans tous les espaces, un bandeau
+dit où en est la mise à jour de la console jointe (téléchargement,
+version prête avec « Redémarrer pour l'installer », installation à la
+fin de la séance, refus ou échec) ou qu'elle attend sa mise à jour ;
+dans Administrer, la carte « Consoles de l'établissement » a une colonne
+« Version », et la carte des mises à jour dit quelle console est livrée
+aux consoles jointes.
+
+**Construction** : `scripts/build.sh` signe aussi la console de chaque
+système et la range dans `mises-a-jour/` de chaque archive, qui grossit
+d'autant (environ 19 Mo compressés : 49 Mo pour Linux, 57 Mo pour Windows).
+
+**Tests** (`cargo test`, 195, et une mesure ignorée par défaut) :
+admission des versions d'une console ; forme figée des messages ; relais
+réel (proposition et morceau remis de la console qui porte le relais à
+la console jointe, demande remise à elle seule, proposition d'une autre
+console écartée, console trop ancienne ou plus récente refusée avec le
+remède ; une console plus ancienne ne reçoit que sa mise à jour) ;
+`Updater` refusant une version de l'autre programme ; console qui porte
+le relais (proposition une fois par connexion, en séance et versions
+figées comprises, pas à une console de même version ou d'un autre
+système ; morceau servi ; retour d'une console mise à jour consigné ;
+refus et échec dits ; console trop ancienne sans version à lui livrer) ;
+console jointe (version proche gardée pour l'enseignant puis installée
+à sa demande, retrouvée au lancement suivant ; relais plus récent :
+séance refusée, installation dès la fin de la séance, une seule à la
+fois, échec dit ; version non signée, de l'agent ou plus ancienne
+refusée) ; de bout en bout, à travers le relais réel, une console
+jointe reçoit la version de la console qui porte le relais, la garde
+prête et intacte, puis l'installe à la demande.
+
+**Vérifié avec de vrais exécutables** (29 novembre 2026, Fedora 44,
+écran X virtuel, deux consoles sur ce poste, appairées par un test
+temporaire ; consoles 0.10.1, puis 0.10.2 et 0.10.3 en protocole 11,
+construites pour l'essai et signées par la clé du projet) :
+
+- Version proche : la console jointe 0.10.0 reçoit les 21 Mo de la
+  0.10.1 en moins d'une seconde ; bandeau « Version 0.10.1 de la console
+  prête » et « Redémarrer pour l'installer » ; la console qui porte le
+  relais dit « Mise à jour prête : au prochain redémarrage de la
+  console ». Au clic, la console se relance en 3 s avec l'exécutable de
+  la 0.10.1, se joint de nouveau au relais, l'ancien exécutable et
+  `maj/` sont effacés, et le journal dit « Console mise à jour en
+  0.10.1 (était en 0.10.0) ».
+- Relais plus récent, console jointe en séance : la version arrive,
+  « elle s'installe à la fin de la séance » ; à la clôture, la console
+  s'installe et revient en protocole 11.
+- Relais plus récent sans version à livrer : bandeau « La console qui
+  porte le relais est d'une version plus récente : cette console attend
+  sa mise à jour », séance refusée, « Version 0.10.1 trop ancienne :
+  installez la console 0.10.2 sur ce poste » chez l'autre ; la version
+  livrée ensuite, la console s'installe d'elle-même et revient.
+- Version prête, console fermée par sa fenêtre puis relancée : elle
+  s'installe avant d'ouvrir sa fenêtre et revient en 0.10.3.
+
+Deux défauts trouvés ainsi et corrigés : l'installation repartait à
+l'échéance suivante pendant les 3 s où elle vérifie le démarrage de la
+nouvelle version, d'où un faux échec consigné ; le bandeau d'une console
+qui attend la fin de sa séance enchaînait deux deux-points.
+
+**Limites**
+
+- Pas encore éprouvé sur deux postes ni sous Windows : le remplacement
+  de `surveo-console.exe` en cours n'a pas été essayé sur un vrai poste
+  Windows. La mise à jour ne remplace que l'exécutable :
+  `WebView2Loader.dll` reste celle de l'installation.
+- Une console jointe d'un protocole plus ancien qui a une séance ouverte
+  ne peut plus commander ses postes jusqu'à la fin de celle-ci : mettre
+  à jour la console qui porte le relais pendant la séance d'une autre
+  coupe cette séance de ses postes. Elle se termine d'elle-même à son
+  échéance.
+- La dernière version vue de chaque console est gardée en mémoire par la
+  console qui porte le relais : relancée pendant qu'une console jointe
+  se met à jour, elle ne consigne pas « Console mise à jour ».
+- Un téléchargement interrompu par la fermeture de la console jointe
+  reprend du début à la connexion suivante.
 
 ## 9. Interface et ergonomie
 

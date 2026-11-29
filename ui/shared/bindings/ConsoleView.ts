@@ -11,6 +11,7 @@ import type { Lists } from "./Lists";
 import type { RelayView } from "./RelayView";
 import type { RoomSummary } from "./RoomSummary";
 import type { RoomView } from "./RoomView";
+import type { SelfUpdateView } from "./SelfUpdateView";
 import type { SessionView } from "./SessionView";
 import type { SetupView } from "./SetupView";
 import type { UpdatesView } from "./UpdatesView";
@@ -71,4 +72,8 @@ consoles: ConsolesView | null,
  * Journal d'audit, la plus récente d'abord, pour le rôle
  * établissement (AUDIT-3).
  */
-audit: Array<AuditView> | null, };
+audit: Array<AuditView> | null, 
+/**
+ * Console jointe : sa propre mise à jour (MAJ-10, MAJ-11).
+ */
+console_update: SelfUpdateView | null, };

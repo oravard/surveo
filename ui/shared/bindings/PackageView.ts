@@ -2,6 +2,11 @@
 
 export type PackageView = { 
 /**
+ * Version de la console pour les consoles jointes (MAJ-9) ; sinon de
+ * l'agent.
+ */
+console: boolean, 
+/**
  * « Windows », « Linux ».
  */
 platform: string, version: string, };

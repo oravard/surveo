@@ -24,10 +24,11 @@ mod config;
 mod consoles;
 mod multi;
 mod peda;
+mod selfupdate;
 mod update;
 
 pub use comm::StationFrame;
-pub use update::{load_packages, AgentUpdate, CONSOLE_VERSION};
+pub use update::{load_packages, Package, CONSOLE_VERSION};
 
 use crate::library::Library;
 use crate::store::{AppList, Archive, ExamState, JournalEntry, Lists, PairedConsole, Pos, Profile, Room, Session, SessionRestrictions, SiteList, Station, Store, UpdatePolicy};
@@ -202,14 +203,24 @@ pub struct Engine {
     focus: Option<comm::FocusRun>,
     link: Option<Box<dyn Link>>,
     next_id: u64,
-    /// Agents livrés avec la console, et ceux écartés (MAJ-1).
-    packages: Vec<AgentUpdate>,
+    /// Agents et consoles livrés avec la console, et ceux écartés (MAJ-1,
+    /// MAJ-9).
+    packages: Vec<Package>,
     package_problems: Vec<String>,
     policy: UpdatePolicy,
     /// Mise à jour de chaque poste, sur sa connexion actuelle.
     tracks: HashMap<MemberId, update::Track>,
     /// Commandes de mise à jour en attente de réponse : commande → poste.
     update_ids: HashMap<u64, MemberId>,
+    /// Mise à jour de chaque console jointe, sur sa connexion actuelle
+    /// (MAJ-12), et dernière version vue de chacune.
+    console_tracks: HashMap<MemberId, update::Track>,
+    console_seen: HashMap<MemberId, String>,
+    /// Console jointe : sa propre mise à jour (MAJ-9).
+    own_update: Option<selfupdate::SelfUpdate>,
+    /// Console jointe : le relais parle une version plus récente du
+    /// protocole ; elle n'est plus là que pour sa mise à jour (MAJ-10).
+    relay_newer: bool,
     /// Dernières entrées du journal d'audit, la plus récente d'abord.
     audit: VecDeque<JournalEntry>,
     /// Code d'appairage en attente (PAIR-1).
@@ -347,6 +358,10 @@ impl Engine {
             policy,
             tracks: HashMap::new(),
             update_ids: HashMap::new(),
+            console_tracks: HashMap::new(),
+            console_seen: HashMap::new(),
+            own_update: None,
+            relay_newer: false,
             audit,
             pairing: None,
             paired,
@@ -578,12 +593,15 @@ impl Engine {
             ToConsole::Consoles { consoles } => {
                 self.consoles = consoles;
                 self.consoles_changed(now);
+                self.console_versions(now);
             }
             ToConsole::Revoked { revocations } => self.revoked(&revocations),
             ToConsole::Config { config } => self.config_received(&config),
             ToConsole::Edit { from, name, rights, id, edit } => self.remote_edit(from, &name, &rights, id, edit, now),
             ToConsole::Edited { id, error } => self.edited(id, error),
             ToConsole::Peer { from, name, rights, msg } => self.peer(from, &name, &rights, msg, now),
+            ToConsole::Update { msg: ConsoleUpdate::Offer { update }, .. } => self.console_update_offered(update, now),
+            ToConsole::Update { from, msg } => self.console_update_reply(&from, msg, now),
         }
     }
 
@@ -745,6 +763,7 @@ impl Engine {
             bail!("Une séance est déjà ouverte en {}.", self.room_name(&s.room));
         }
         ensure!(self.joined.is_none(), "Quittez d'abord la séance à laquelle cette console est jointe.");
+        ensure!(!self.relay_newer, "Cette console doit d'abord être mise à jour : la console qui porte le relais est d'une version plus récente.");
         let room = self.room.clone().ok_or_else(|| anyhow!("Choisissez d'abord une salle."))?;
         ensure!(self.elsewhere_in(&room).is_none(), "Une séance est déjà ouverte dans cette salle par une autre console.");
         ensure!(end_ms > now + 60_000, "L'heure de fin doit être dans le futur.");
@@ -1182,6 +1201,8 @@ impl Engine {
         self.focus_tick(now);
         self.rendus_tick(now);
         self.offer_updates(now);
+        self.offer_console_updates(now);
+        self.self_update_tick(now);
         let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|p| now >= p.deadline_ms || p.ids.values().all(|m| p.acked.contains(m) || p.refused.iter().any(|(r, _)| r == m)));
@@ -1441,6 +1462,7 @@ impl Engine {
                     .map(|j| AuditView { at_ms: j.at_ms, who: j.teacher.clone(), action: j.action.clone(), target: j.target.clone(), room: j.room.clone() })
                     .collect()
             }),
+            console_update: self.self_update_view(),
         }
     }
 }

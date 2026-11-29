@@ -475,6 +475,11 @@ impl Engine {
     /// Morceau d'un rendu (trame [`BinKind::Chunk`] du poste `from`).
     pub fn handle_chunk(&mut self, from: &str, payload: &[u8], now: u64) {
         let Some((id, offset, data)) = decode_chunk(payload) else { return };
+        // Morceau de la version de la console, venu de celle qui porte le
+        // relais (MAJ-9).
+        if self.self_update_chunk(id, offset, data, now) {
+            return;
+        }
         let id = id.to_string();
         let Some(i) = self.incoming.get_mut(&id).filter(|i| i.member == from) else { return };
         // Un morceau en double ou en retard est ignoré.

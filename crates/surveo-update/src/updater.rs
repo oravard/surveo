@@ -1,5 +1,6 @@
-//! Mise à jour de l'agent par le relais (SPEC.md, MAJ-1 à MAJ-4 ;
-//! IMPL.md, 7.5).
+//! Version proposée, vérifiée et tirée (SPEC.md, MAJ-1 à MAJ-4 ; IMPL.md,
+//! 7.5). Écrit pour l'agent ; la console jointe s'en sert aussi pour la
+//! sienne (MAJ-9 ; IMPL.md, 7.7), avec [`Product::Console`].
 //!
 //! La console propose une version ([`Command::Update`]). Avant de rien
 //! tirer, l'agent vérifie qu'elle est signée par le projet Surveo, qu'elle
@@ -14,7 +15,7 @@
 //! | Fichier | Contenu |
 //! |---|---|
 //! | `maj/<version>.part` | version en cours de téléchargement |
-//! | `maj/surveo-agent-<version>` | version prête, vérifiée |
+//! | `maj/surveo-agent-<version>` | version prête, vérifiée (`surveo-console-<version>` pour une console) |
 //! | `maj/prete.json` | sa description signée, revérifiée au démarrage |
 
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,8 @@ struct Download {
 pub struct Updater {
     dir: PathBuf,
     key: VerifyingKey,
+    /// Programme mis à jour : l'agent, ou la console.
+    product: Product,
     /// Version et système de cet agent.
     version: String,
     platform: String,
@@ -67,9 +70,9 @@ pub struct Updater {
 impl Updater {
     /// Reprend une version prête d'un démarrage précédent, si elle est
     /// toujours valable : signée, plus récente que celle-ci, intacte.
-    pub fn new(dir: &Path, key: VerifyingKey, version: &str, platform: &str, tx: mpsc::UnboundedSender<AgentMsg>) -> Self {
+    pub fn new(dir: &Path, key: VerifyingKey, product: Product, version: &str, platform: &str, tx: mpsc::UnboundedSender<AgentMsg>) -> Self {
         let dir = dir.join("maj");
-        let mut u = Self { dir, key, version: version.into(), platform: platform.into(), tx, download: None, ready: None };
+        let mut u = Self { dir, key, product, version: version.into(), platform: platform.into(), tx, download: None, ready: None };
         if let Ok(f) = load_json::<ReadyFile>(&u.dir.join(READY_FILE)) {
             match u.check_ready(&f) {
                 Ok(r) => u.ready = Some((r, f)),
@@ -95,7 +98,7 @@ impl Updater {
     /// Signature du projet, système et version (MAJ-2).
     fn check(&self, manifest: &str, sig: &str) -> Result<Release, String> {
         let release = SignedRelease { manifest: manifest.into(), sig: sig.into() }.verify(&self.key).map_err(|e| format!("{e:#}"))?;
-        release.fits(Product::Agent, &self.platform, &self.version).map_err(|e| format!("{e:#}"))?;
+        release.fits(self.product, &self.platform, &self.version).map_err(|e| format!("{e:#}"))?;
         Ok(release)
     }
 
@@ -172,7 +175,8 @@ impl Updater {
             return;
         }
         let d = self.download.take().expect("téléchargement en cours");
-        let name = if cfg!(windows) { format!("surveo-agent-{}.exe", d.release.version) } else { format!("surveo-agent-{}", d.release.version) };
+        let program = self.product.program();
+        let name = if cfg!(windows) { format!("{program}-{}.exe", d.release.version) } else { format!("{program}-{}", d.release.version) };
         let path = self.dir.join(name);
         let f = ReadyFile { manifest: d.offer.manifest.clone(), sig: d.offer.sig.clone(), path: path.clone() };
         let kept = std::fs::rename(&d.part, &path).map_err(anyhow::Error::from).and_then(|_| save_json(&self.dir.join(READY_FILE), &f, false));
@@ -188,6 +192,11 @@ impl Updater {
 
     pub fn ready(&self) -> Option<&Ready> {
         self.ready.as_ref().map(|(r, _)| r)
+    }
+
+    /// Téléchargement en cours : version, octets reçus et taille.
+    pub fn progress(&self) -> Option<(&str, u64, u64)> {
+        self.download.as_ref().map(|d| (d.release.version.as_str(), d.received, d.release.size))
     }
 
     /// La version est installée (sans relance, en essai).
@@ -242,7 +251,7 @@ mod tests {
         let key = ProjectKey::generate();
         let dir = std::env::temp_dir().join(format!("surveo-maj-{}", random_id()));
         let (tx, rx) = mpsc::unbounded_channel();
-        let u = Updater::new(&dir, key.verifying_key(), "0.5.0", "linux-x86_64", tx);
+        let u = Updater::new(&dir, key.verifying_key(), Product::Agent, "0.5.0", "linux-x86_64", tx);
         Rig { key, dir, rx, u }
     }
 
@@ -279,11 +288,11 @@ mod tests {
 
         // Gardée après un redémarrage, et revérifiée.
         let (tx, _rx) = mpsc::unbounded_channel();
-        let again = Updater::new(&r.dir, r.key.verifying_key(), "0.5.0", "linux-x86_64", tx);
+        let again = Updater::new(&r.dir, r.key.verifying_key(), Product::Agent, "0.5.0", "linux-x86_64", tx);
         assert_eq!(again.ready(), Some(&ready));
         // Une fois installée, elle n'a plus lieu d'être.
         let (tx, _rx) = mpsc::unbounded_channel();
-        let installed = Updater::new(&r.dir, r.key.verifying_key(), "0.5.1", "linux-x86_64", tx);
+        let installed = Updater::new(&r.dir, r.key.verifying_key(), Product::Agent, "0.5.1", "linux-x86_64", tx);
         assert!(installed.ready().is_none());
         assert!(!r.dir.join("maj").exists());
     }
@@ -296,6 +305,11 @@ mod tests {
         assert!(r.u.offer(offer(&other, "0.5.1", "linux-x86_64", data), T0).unwrap_err().contains("signature"));
         assert!(r.u.offer(offer(&r.key, "0.5.1", "windows-x86_64", data), T0).unwrap_err().contains("autre système"));
         assert!(r.u.offer(offer(&r.key, "0.5.0", "linux-x86_64", data), T0).unwrap_err().contains("pas plus récente"));
+        // Une version de la console n'est pas une mise à jour de l'agent.
+        let sha = files::sha256_hex(data);
+        let s = r.key.sign(&Release::new(Product::Console, "linux-x86_64", "0.5.1", data.len() as u64, &sha));
+        let console = UpdateOffer { manifest: s.manifest, sig: s.sig, file: FileOffer { id: "c".into(), name: "surveo-console".into(), size: data.len() as u64, sha256: sha } };
+        assert!(r.u.offer(console, T0).unwrap_err().contains("pas une mise à jour de ce programme"));
         // Un relais qui changerait le fichier sous une description signée.
         let mut swapped = offer(&r.key, "0.5.1", "linux-x86_64", data);
         swapped.file.sha256 = files::sha256_hex(b"autre");

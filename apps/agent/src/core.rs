@@ -291,7 +291,7 @@ pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Futu
     let peda = Peda::new(ui.clone(), setup.dir.clone(), setup.files_dir.clone(), setup.info.kind, peda_tx.clone(), changes_tx.clone(), now_ms());
     let peda = Arc::new(Mutex::new(peda));
     let restrictor = Arc::new(Mutex::new(Restrictor::new(ui.clone(), setup.dir.clone(), setup.proxy.clone())));
-    let updater = Updater::new(&setup.dir, setup.update_key, &setup.info.version, &setup.info.platform, peda_tx);
+    let updater = Updater::new(&setup.dir, setup.update_key, surveo_identity::release::Product::Agent, &setup.info.version, &setup.info.platform, peda_tx);
     let updater = Arc::new(Mutex::new(updater));
     let student = Student { peda: peda.clone(), comm: comm.clone() };
     let run = async move {

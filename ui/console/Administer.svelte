@@ -2,8 +2,8 @@
   // Espace Administrer (SPEC.md, ESPACE-1, ESPACE-3) : son contenu suit
   // les rôles de la console (ROLE-3). Technicien : postes de la salle,
   // déploiement et mises à jour (7.2, 7.6). Établissement : consoles de
-  // l'établissement, appairage et retrait (6.5), journal d'audit (6.7,
-  // AUDITC-3).
+  // l'établissement, appairage et retrait (6.5), leur version et leur
+  // mise à jour (MAJ-12), journal d'audit (6.7, AUDITC-3).
   import { save } from '@tauri-apps/plugin-dialog';
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
@@ -18,6 +18,10 @@
   const tech = $derived(rights.includes('technician'));
   const etab = $derived(rights.includes('establishment'));
   const upd = $derived(view.updates);
+  // Versions livrées : l'agent aux postes, la console aux consoles jointes
+  // (MAJ-7, MAJ-9).
+  const agents = $derived(upd?.packages.filter((p) => !p.console) ?? []);
+  const consoles = $derived(upd?.packages.filter((p) => p.console) ?? []);
   const cons = $derived(view.consoles);
   const holdsKey = $derived(view.setup!.holds_key);
 
@@ -97,13 +101,17 @@
       <section class="card wide">
         <h3><Icon name="lock" size={16} />Consoles de l'établissement<span class="role">Établissement</span></h3>
         <table>
-          <thead><tr><th>Console</th><th>Rôles</th><th>Appairée</th><th>État</th><th></th></tr></thead>
+          <thead><tr><th>Console</th><th>Rôles</th><th>Appairée</th><th>Version</th><th>État</th><th></th></tr></thead>
           <tbody>
             {#each cons.consoles as c (c.member)}
               <tr class:off={c.revoked || !c.connected}>
                 <td>{c.name}{c.me ? ' (cette console)' : ''}</td>
                 <td>{c.rights.map((r) => ROLE[r]).join(', ') || '—'}</td>
                 <td class="mono">{c.paired_at_ms ? when(c.paired_at_ms) : '—'}</td>
+                <td>
+                  <span class="mono">{c.version ?? '—'}</span>
+                  {#if c.update}<small class="upd" class:warn={c.update_warning}>{c.update}</small>{/if}
+                </td>
                 <td class:warn={c.revoked}>{c.revoked ? 'Retirée' : c.connected ? 'Connectée' : 'Non connectée'}</td>
                 <td class="act">
                   {#if holdsKey && !c.me && !c.revoked}
@@ -143,13 +151,21 @@
     {#if tech && upd}
       <section class="card">
         <h3><Icon name="up" size={16} />Mises à jour des postes<span class="role">Technicien</span></h3>
-        {#if upd.packages.length}
+        {#if agents.length}
           <p>
             Cette console livre l'agent <span class="mono">{upd.console_version}</span> pour
-            {upd.packages.map((p) => p.platform).join(' et ')}, signé par le projet Surveo.
+            {agents.map((p) => p.platform).join(' et ')}, signé par le projet Surveo.
           </p>
+        {:else if !view.setup!.hosts_relay}
+          <p>Les postes reçoivent leur version de la console qui porte le relais.</p>
         {:else}
           <p>Aucune version des postes n'est livrée avec cette console : les postes se mettent à jour à la main.</p>
+        {/if}
+        {#if consoles.length}
+          <p>
+            Elle livre aussi la console <span class="mono">{upd.console_version}</span> pour
+            {consoles.map((p) => p.platform).join(' et ')} aux consoles jointes, qui la suivent toujours, même versions figées.
+          </p>
         {/if}
         {#each upd.problems as p}<p class="warn">Version écartée : {p}</p>{/each}
         <div class="choices" role="radiogroup" aria-label="Mises à jour des postes">
@@ -166,7 +182,7 @@
           {#if upd.approved}
             <p class="note">Mise à jour en <span class="mono">{upd.console_version}</span> décidée : les postes allumés la reçoivent hors séance, les autres à leur retour.</p>
           {:else}
-            <div><button type="button" class="btn primary" disabled={!upd.packages.length} onclick={() => call('approve_update')}>Mettre à jour les postes en {upd.console_version}</button></div>
+            <div><button type="button" class="btn primary" disabled={!agents.length} onclick={() => call('approve_update')}>Mettre à jour les postes en {upd.console_version}</button></div>
           {/if}
         {/if}
         <p class="mono sum">{upd.online} allumé{upd.online > 1 ? 's' : ''} · {upd.to_update} à mettre à jour · {upd.in_progress} en cours</p>
@@ -244,6 +260,8 @@
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .chip { font-size: 13px; font-weight: 700; background: var(--accent-soft); color: var(--accent); border-radius: 99px; padding: 2px 10px; }
   .warn { color: var(--late); }
+  .upd { display: block; font-size: 12.5px; color: var(--muted); }
+  .upd.warn { color: var(--late); }
   .sum { font-size: 13px; }
   .choices { display: flex; flex-direction: column; gap: 6px; }
   .radio { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; font-size: 14px; }

@@ -6,9 +6,14 @@
 //! Usage : surveo-console [--dossier DOSSIER] [--mises-a-jour DOSSIER]
 //!
 //! Les rendus sont rangés dans Documents/Surveo/Rendus, ou dans
-//! DOSSIER/rendus avec `--dossier` (RENDU-6). Les agents que la console
-//! livre aux postes (MAJ-1) sont dans le dossier `mises-a-jour` à côté
-//! d'elle, ou dans celui que désigne `--mises-a-jour`.
+//! DOSSIER/rendus avec `--dossier` (RENDU-6). Les agents et les consoles
+//! que la console livre aux postes et aux consoles jointes (MAJ-1, MAJ-9)
+//! sont dans le dossier `mises-a-jour` à côté d'elle, ou dans celui que
+//! désigne `--mises-a-jour`.
+//!
+//! Une console jointe se met à jour elle-même (MAJ-11) : l'exécutable est
+//! remplacé et relancé avec les mêmes options, plus `--apres-mise-a-jour`
+//! (IMPL.md, 7.7).
 //!
 //! L'interface (ui/console) reçoit l'état complet par l'événement `state`
 //! à chaque changement, les miniatures par `thumb` et les retours
@@ -32,7 +37,7 @@ use surveo_console::now_ms;
 use surveo_identity::save_json;
 use surveo_platform::capture::{self, Capture, CaptureEvent, CaptureOptions, Crop, CropHandle};
 use surveo_platform::Component;
-use surveo_protocol::{decode_console_frame, BinKind, MemberId, Right, ToConsole, WebPolicy, DISCOVERY_PORT, RELAY_PORT};
+use surveo_protocol::{decode_console_frame, this_platform, BinKind, ConsoleInfo, MemberId, Right, ToConsole, WebPolicy, DISCOVERY_PORT, RELAY_PORT};
 use surveo_platform::files::open_path;
 use surveo_relay_core::{Frame, Relay, RelayConfig};
 use tauri::{Emitter, Manager};
@@ -167,6 +172,7 @@ fn create_establishment(app: tauri::AppHandle, etab_name: String, teacher: Strin
 async fn join_establishment(app: tauri::AppHandle, code: String, teacher: String, address: Option<String>) -> Res<()> {
     let (grant, secret, relay) = remote::pair(&code, &teacher, address.as_deref(), CONSOLE_VERSION, DISCOVERY_PORT).await.map_err(|e| format!("{e:#}"))?;
     act(&app, |e, now| e.join_establishment(grant, secret, &teacher, &relay, now))?;
+    app.state::<Shared>().engine.lock().unwrap().enable_self_update(surveo_identity::release::project_key());
     start_client(app);
     Ok(())
 }
@@ -563,6 +569,34 @@ fn approve_update(app: tauri::AppHandle) -> Res<()> {
     act(&app, |e, now| e.approve_update(now))
 }
 
+/// Console jointe : redémarrer pour installer la version prête (MAJ-11).
+#[tauri::command]
+fn restart_for_update(app: tauri::AppHandle) -> Res<()> {
+    act(&app, |e, _| e.restart_for_update())?;
+    install_due(&app);
+    Ok(())
+}
+
+/// Installe la version prête de cette console jointe, si c'est le moment
+/// (MAJ-11) : l'exécutable est remplacé, la nouvelle version se lance et
+/// celle-ci s'arrête ; en cas d'échec, l'ancienne reprend sa place.
+fn install_due(app: &tauri::AppHandle) {
+    let Some(ready) = app.state::<Shared>().engine.lock().unwrap().take_install() else { return };
+    publish(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // Laisse partir l'annonce de l'installation à la console qui porte le
+        // relais, puis remplace l'exécutable (qui ne rend la main qu'en cas
+        // d'échec).
+        std::thread::sleep(Duration::from_millis(300));
+        if let Err(e) = surveo_update::install(&ready.path) {
+            log::error!("mise à jour {} de la console impossible : {e:#}", ready.version);
+            app.state::<Shared>().engine.lock().unwrap().self_update_failed(format!("{e:#}"));
+            publish(&app);
+        }
+    });
+}
+
 /// Export du journal d'audit, en CSV (AUDITC-3).
 #[tauri::command]
 fn export_audit(app: tauri::AppHandle, path: String) -> Res<()> {
@@ -583,7 +617,8 @@ fn start_relay(app: tauri::AppHandle) {
         let cfg = RelayConfig { identity: setup.relay, trust: setup.trust, port: RELAY_PORT, discovery: Some(DISCOVERY_PORT), revocations: setup.revocations };
         match Relay::start(cfg).await {
             Ok(relay) => {
-                let local = relay.attach_console(&setup.console, &setup.name, &setup.rights);
+                let me = ConsoleInfo { version: CONSOLE_VERSION.into(), platform: this_platform() };
+                let local = relay.attach_console(&setup.console, &setup.name, &setup.rights, &me);
                 {
                     let shared = app.state::<Shared>();
                     let mut e = shared.engine.lock().unwrap();
@@ -620,12 +655,17 @@ fn start_client(app: tauri::AppHandle) {
         let mut backoff = Duration::from_secs(1);
         loop {
             let Some((me, trust, known)) = app.state::<Shared>().engine.lock().unwrap().client_identity() else { return };
-            match remote::connect(&me, &trust, &known, DISCOVERY_PORT).await {
-                Ok((ws, addr)) => {
-                    log::info!("jointe au relais de l'établissement {addr}");
+            match remote::connect(&me, &trust, &known, CONSOLE_VERSION, DISCOVERY_PORT).await {
+                Ok((ws, addr, protocol)) => {
+                    log::info!("jointe au relais de l'établissement {addr} (protocole {protocol})");
                     backoff = Duration::from_secs(1);
                     let (link, mut frames) = remote::link(ws);
-                    app.state::<Shared>().engine.lock().unwrap().relay_joined(&addr, Box::new(link));
+                    {
+                        let shared = app.state::<Shared>();
+                        let mut e = shared.engine.lock().unwrap();
+                        e.relay_joined(&addr, Box::new(link));
+                        e.relay_protocol(protocol, now_ms());
+                    }
                     publish(&app);
                     while let Some(f) = frames.recv().await {
                         on_frame(&app, f);
@@ -709,6 +749,32 @@ fn main() {
     };
     let dir = store.dir.clone();
     let token_file = dir.join("jeton-capture.txt");
+    // Relance après une mise à jour : l'ancienne console rend le verrou en
+    // s'arrêtant (IMPL.md, 7.7). Sans verrou, la console tourne quand même,
+    // comme avant qu'il existe.
+    let after_update = std::env::args().any(|a| a == surveo_update::AFTER_UPDATE);
+    if after_update {
+        surveo_update::finish();
+    }
+    let mut lock = surveo_update::lock_file(&dir, "console.lock");
+    for _ in 0..if after_update { 60 } else { 0 } {
+        if !matches!(lock, Ok(None)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        lock = surveo_update::lock_file(&dir, "console.lock");
+    }
+    let mut instance_lock = match lock {
+        Ok(Some(l)) => Some(l),
+        Ok(None) => {
+            log::warn!("une autre console utilise déjà {}", dir.display());
+            None
+        }
+        Err(e) => {
+            log::warn!("verrou de la console impossible : {e:#}");
+            None
+        }
+    };
     let mut engine = match Engine::new(store, now_ms()) {
         Ok(e) => e,
         Err(e) => {
@@ -721,12 +787,29 @@ fn main() {
     let updates = arg("--mises-a-jour").map(PathBuf::from).or_else(|| {
         std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("mises-a-jour")))
     });
-    if let Some(dir) = updates {
+    let (set_up, hosts) = (engine.is_set_up(), engine.hosts_relay());
+    // Une console jointe ne livre rien : elle reçoit sa version de celle qui
+    // porte le relais (MAJ-9), et l'installe au lancement si elle était
+    // prête (MAJ-11).
+    if let Some(dir) = updates.filter(|_| hosts || !set_up) {
         let (packages, problems) = load_packages(&dir, &surveo_identity::release::project_key(), CONSOLE_VERSION);
-        log::info!("{} version(s) de l'agent livrée(s) avec la console ({})", packages.len(), dir.display());
+        log::info!("{} version(s) livrée(s) avec la console ({})", packages.len(), dir.display());
         engine.set_packages(packages, problems);
     }
-    let (set_up, hosts) = (engine.is_set_up(), engine.hosts_relay());
+    if set_up && !hosts {
+        engine.enable_self_update(surveo_identity::release::project_key());
+        if let Some(ready) = engine.ready_at_start() {
+            log::info!("installation de la version {} de la console, prête depuis le lancement précédent", ready.version);
+            // La nouvelle version attend ce verrou pour démarrer.
+            drop(instance_lock.take());
+            if let Err(e) = surveo_update::install(&ready.path) {
+                log::error!("mise à jour {} de la console impossible : {e:#}", ready.version);
+                engine.self_update_failed(format!("{e:#}"));
+            }
+            instance_lock = surveo_update::lock_file(&dir, "console.lock").ok().flatten();
+        }
+    }
+    let _instance_lock = instance_lock;
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Shared {
@@ -775,6 +858,7 @@ fn main() {
                         publish(&handle);
                         sync_cast(&handle);
                     }
+                    install_due(&handle);
                 }
             });
             Ok(())
@@ -841,6 +925,7 @@ fn main() {
             package_file_name,
             set_update_auto,
             approve_update,
+            restart_for_update,
             export_audit
         ])
         .run(tauri::generate_context!())

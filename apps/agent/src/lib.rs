@@ -9,7 +9,8 @@
 //! - [`peda`] : TP, fichiers reçus, rendus et sondage (SPEC.md, chap. 3) ;
 //! - [`comm`] : messages, conversation, demande d'aide et diffusion
 //!   d'écran (SPEC.md, chap. 4) ;
-//! - [`update`] : mise à jour signée, reçue par le relais (SPEC.md, 7.6).
+//! - [`update`] : mise à jour signée, reçue par le relais (SPEC.md, 7.6),
+//!   commune avec la console (crate `surveo-update`).
 //!
 //! L'affichage (indicateur de séance, identification, panneau élève) est
 //! fourni par l'application, derrière le trait [`core::Ui`].
@@ -19,5 +20,5 @@ pub mod core;
 pub mod peda;
 pub mod restrict;
 pub mod setup;
-pub mod update;
+pub use surveo_update as update;
 pub mod webfilter;

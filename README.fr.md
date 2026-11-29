@@ -16,10 +16,11 @@ quand il le faut.
 > examen), la pédagogie (modèles de TP, suivi des étapes, rendus,
 > distribution de fichiers, sondages), la communication (messages,
 > conversation, demande d'aide, diffusion d'écran, écran d'un poste vu
-> en grand), les mises à jour des postes par la console, signées par le
-> projet, l'appairage d'autres consoles par un code, les salles, plans et
-> listes communes partagés par toutes les consoles de l'établissement, et
-> plusieurs consoles sur une même séance.
+> en grand), les mises à jour des postes et des autres consoles par la
+> console qui porte le relais, signées par le projet, l'appairage d'autres
+> consoles par un code, les salles, plans et listes communes partagés par
+> toutes les consoles de l'établissement, et plusieurs consoles sur une
+> même séance.
 
 ## Principes
 

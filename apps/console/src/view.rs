@@ -46,6 +46,23 @@ pub struct ConsoleView {
     /// Journal d'audit, la plus récente d'abord, pour le rôle
     /// établissement (AUDIT-3).
     pub audit: Option<Vec<AuditView>>,
+    /// Console jointe : sa propre mise à jour (MAJ-10, MAJ-11).
+    pub console_update: Option<SelfUpdateView>,
+}
+
+/// Mise à jour de cette console jointe, dite par un bandeau (MAJ-10,
+/// MAJ-11).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct SelfUpdateView {
+    pub text: String,
+    /// Une version est prête : l'enseignant peut redémarrer pour
+    /// l'installer.
+    pub can_restart: bool,
+    pub warning: bool,
+    /// Le relais parle une version plus récente : la console ne peut rien
+    /// faire d'autre d'ici là.
+    pub blocking: bool,
 }
 
 /// Séance d'une autre console dans la salle choisie (MULTI-6).
@@ -127,6 +144,11 @@ pub struct ConsoleRow {
     #[ts(type = "number | null")]
     pub paired_at_ms: Option<u64>,
     pub revoked: bool,
+    /// Version de la console, si elle est connue (MAJ-12).
+    pub version: Option<String>,
+    /// Où en est sa mise à jour, et si c'est un souci.
+    pub update: Option<String>,
+    pub update_warning: bool,
 }
 
 /// Mises à jour des postes (SPEC.md, 7.6).
@@ -153,6 +175,9 @@ pub struct UpdatesView {
 #[derive(Serialize, Clone, Debug, TS)]
 #[ts(export)]
 pub struct PackageView {
+    /// Version de la console pour les consoles jointes (MAJ-9) ; sinon de
+    /// l'agent.
+    pub console: bool,
     /// « Windows », « Linux ».
     pub platform: String,
     pub version: String,

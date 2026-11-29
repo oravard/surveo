@@ -13,7 +13,7 @@ use std::time::Duration;
 use surveo_identity::pairing::{new_key, normalize_code, PairGrant, PairRequest};
 use surveo_identity::{Identity, Trust};
 use surveo_net::{discovery, handshake, ClientWs, Refused, WsMessage};
-use surveo_protocol::{FromConsole, RELAY_PORT};
+use surveo_protocol::{this_platform, ConsoleInfo, FromConsole, RELAY_PORT};
 use surveo_relay_core::{Frame, IDLE_TIMEOUT};
 use tokio::sync::mpsc;
 
@@ -51,10 +51,12 @@ fn with_port(addr: &str) -> String {
 }
 
 /// Rejoint le relais de l'établissement : adresses connues, puis
-/// recherche sur le réseau local (DECOUV-1). Rend la connexion et
-/// l'adresse jointe ; un refus du relais (console retirée) est rendu tel
-/// quel.
-pub async fn connect(me: &Identity, trust: &Trust, known: &[String], discovery_port: u16) -> Result<(ClientWs, String)> {
+/// recherche sur le réseau local (DECOUV-1), en disant la version de cette
+/// console (MAJ-9). Rend la connexion, l'adresse jointe et la version du
+/// protocole du relais ; un refus du relais (console retirée, version) est
+/// rendu tel quel.
+pub async fn connect(me: &Identity, trust: &Trust, known: &[String], version: &str, discovery_port: u16) -> Result<(ClientWs, String, u16)> {
+    let info = ConsoleInfo { version: version.into(), platform: this_platform() };
     let mut tried: Vec<String> = Vec::new();
     let mut refused = None;
     let found = |v: Vec<std::net::SocketAddr>| v.into_iter().map(|a| a.to_string());
@@ -65,8 +67,8 @@ pub async fn connect(me: &Identity, trust: &Trust, known: &[String], discovery_p
                 continue;
             }
             tried.push(addr.clone());
-            match handshake::connect(&addr, me, trust, None).await {
-                Ok((ws, _)) => return Ok((ws, addr)),
+            match handshake::connect_console(&addr, me, trust, &info).await {
+                Ok((ws, _, protocol)) => return Ok((ws, addr, protocol)),
                 Err(e) => match e.downcast::<Refused>() {
                     Ok(r) => {
                         log::warn!("relais {addr} : {}", r.0);

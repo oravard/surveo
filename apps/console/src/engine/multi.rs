@@ -452,7 +452,7 @@ mod tests {
 
     fn presence_of(e: &Engine) -> ConsolePresence {
         let c = &e.profile.as_ref().unwrap().console.credential.cert;
-        ConsolePresence { member: c.member.clone(), name: c.name.clone(), rights: c.rights.clone() }
+        ConsolePresence { member: c.member.clone(), name: c.name.clone(), rights: c.rights.clone(), version: CONSOLE_VERSION.into(), platform: this_platform(), protocol: PROTOCOL_VERSION }
     }
 
     /// Remet à `to`, comme le relais, les messages de `from` aux autres

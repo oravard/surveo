@@ -19,7 +19,6 @@
 
 use anyhow::{bail, Context, Result};
 use std::fs::File;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use surveo_identity::{load_json, new_member_id, save_json, Identity, IdentityFile, Package};
 
@@ -32,11 +31,7 @@ pub const TOKEN_FILE: &str = "jeton-capture.txt";
 const AUTOSTART: &str = "surveo-agent";
 /// Bibliothèque à livrer avec un exécutable Tauri sous Windows.
 const WEBVIEW_LOADER: &str = "WebView2Loader.dll";
-/// Option de la relance qui suit une mise à jour : attendre que l'ancien
-/// agent ait rendu le verrou.
-pub const AFTER_UPDATE: &str = "--apres-mise-a-jour";
-/// Délai laissé à la nouvelle version pour montrer qu'elle démarre.
-const START_CHECK: std::time::Duration = std::time::Duration::from_secs(3);
+pub use surveo_update::{finish as finish_update, install as install_update, AFTER_UPDATE};
 
 /// Cherche le paquet de rattachement dans le dossier de l'agent, puis à
 /// côté de l'exécutable ; le copie dans le dossier de l'agent.
@@ -155,77 +150,10 @@ fn stop_process(pid: u32) {
     }
 }
 
-/// Ancien exécutable, gardé le temps de la relance.
-fn old_exe(exe: &Path) -> PathBuf {
-    exe.with_file_name(if cfg!(windows) { "surveo-agent.old.exe" } else { "surveo-agent.old" })
-}
-
-/// Installe une mise à jour vérifiée (MAJ-3) : l'exécutable en cours est
-/// mis de côté (Windows permet de renommer un programme qui tourne), le
-/// nouveau prend sa place et se lance avec les mêmes options, puis cet
-/// agent s'arrête. Si la nouvelle version ne démarre pas, l'ancienne
-/// reprend sa place et l'erreur est rendue.
-pub fn install_update(new: &Path) -> Result<()> {
-    let exe = std::env::current_exe()?;
-    let old = old_exe(&exe);
-    let _ = std::fs::remove_file(&old);
-    std::fs::rename(&exe, &old).with_context(|| format!("{} ne peut pas être mis de côté", exe.display()))?;
-    let restore = |e: anyhow::Error| -> anyhow::Error {
-        let _ = std::fs::remove_file(&exe);
-        if let Err(r) = std::fs::rename(&old, &exe) {
-            log::error!("ancienne version impossible à remettre en place : {r}");
-        }
-        e
-    };
-    if std::fs::rename(new, &exe).is_err() {
-        std::fs::copy(new, &exe).map_err(|e| restore(anyhow::anyhow!("copie de la nouvelle version impossible : {e}")))?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).map_err(|e| restore(e.into()))?;
-    }
-    let args: Vec<_> = std::env::args_os().skip(1).filter(|a| a != AFTER_UPDATE).collect();
-    let mut child = std::process::Command::new(&exe)
-        .args(args)
-        .arg(AFTER_UPDATE)
-        .spawn()
-        .map_err(|e| restore(anyhow::anyhow!("la nouvelle version ne se lance pas : {e}")))?;
-    std::thread::sleep(START_CHECK);
-    if let Some(status) = child.try_wait()? {
-        return Err(restore(anyhow::anyhow!("la nouvelle version s'est arrêtée au démarrage ({status})")));
-    }
-    log::info!("nouvelle version lancée : cet agent s'arrête");
-    std::process::exit(0);
-}
-
-/// Après une mise à jour : l'ancien exécutable est effacé dès que l'ancien
-/// agent l'a lâché.
-pub fn finish_update() {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let old = old_exe(&exe);
-    std::thread::spawn(move || {
-        for _ in 0..30 {
-            if !old.exists() || std::fs::remove_file(&old).is_ok() {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        }
-    });
-}
 
 /// Verrou d'instance unique : un seul agent par compte et par dossier.
 /// Rend `None` si un autre agent tourne déjà.
 pub fn lock(dir: &Path) -> Result<Option<File>> {
-    std::fs::create_dir_all(dir)?;
-    let mut f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(LOCK_FILE))?;
-    match f.try_lock() {
-        Ok(()) => {
-            f.set_len(0)?;
-            write!(f, "{}", std::process::id())?;
-            Ok(Some(f))
-        }
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
-    }
+    surveo_update::lock_file(dir, LOCK_FILE)
 }
+

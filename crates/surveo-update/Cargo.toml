@@ -1,0 +1,16 @@
+[package]
+name = "surveo-update"
+description = "Mise à jour signée d'un programme Surveo, agent ou console (SPEC.md, 7.6 ; IMPL.md, 7.5 et 7.7)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+tokio.workspace = true
+log = "0.4"
+surveo-protocol.workspace = true
+surveo-identity.workspace = true
+surveo-platform.workspace = true

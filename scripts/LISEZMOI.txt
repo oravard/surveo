@@ -1,7 +1,7 @@
-Surveo {VERSION} — version d'essai « plusieurs consoles sur une séance »
-=======================================================================
+Surveo {VERSION} — version d'essai « mise à jour des consoles »
+===============================================================
 
-Cette version contient les neuf premières tranches de Surveo :
+Cette version contient les dix premières tranches de Surveo :
   - la console de l'enseignant, avec son relais intégré (aucun serveur) ;
   - l'agent des postes élèves ;
   - le plan de la salle, les miniatures des écrans, l'ouverture, la
@@ -23,16 +23,21 @@ Cette version contient les neuf premières tranches de Surveo :
     voient les mêmes salles, les mêmes plans et les mêmes numéros de
     poste, et les listes communes de sites et d'applications ;
   - plusieurs consoles sur une même séance : un collègue se joint à la
-    séance, observe et écrit aux élèves.
+    séance, observe et écrit aux élèves ;
+  - la mise à jour des consoles : les consoles jointes reçoivent la
+    version de celle qui porte le relais.
 
-Passer de la 0.5, 0.6, 0.7 ou 0.8 à cette version : installez seulement la
-nouvelle console, avec son dossier mises-a-jour, à la place de
-l'ancienne. Les postes se mettent à jour d'eux-mêmes, hors séance (voir
-3., « Mises à jour et administration »). Une console 0.8 et une console
-de cette version ne se parlent pas : installez la même version sur
-toutes les consoles. Les salles, les postes et leur place sur le plan,
-les listes et la bibliothèque sont gardés ; une console jointe reprend
-les salles de celle qui porte le relais. Un agent 0.4 reste refusé (« version
+Passer de la 0.5 à 0.9 à cette version : installez la nouvelle console,
+avec son dossier mises-a-jour, à la place de l'ancienne. Les postes se
+mettent à jour d'eux-mêmes, hors séance (voir 3., « Mises à jour et
+administration »). Cette version est la première console qui se met à
+jour elle-même : installez-la encore à la main sur chaque console, une
+dernière fois ; une console 0.9 et une console de cette version ne se
+parlent pas. Les versions suivantes passeront seules de la console qui
+porte le relais aux autres (voir 3., « Mise à jour des consoles »). Les
+salles, les postes et leur place sur le plan, les listes et la
+bibliothèque sont gardés ; une console jointe reprend les salles de
+celle qui porte le relais. Un agent 0.4 reste refusé (« version
 incompatible ») : voir 2., « Remplacer un agent déjà installé ».
 
 Elle fonctionne sur un réseau local, sans Internet. Les exécutables ne
@@ -47,7 +52,8 @@ ne l'est pas.
   Windows : surveo-console.exe (garder WebView2Loader.dll à côté).
   Linux   : ./surveo-console
   Gardez aussi le dossier mises-a-jour à côté de la console : il contient
-  les agents qu'elle propose aux postes plus anciens.
+  les agents qu'elle propose aux postes plus anciens, et les consoles
+  qu'elle propose aux consoles jointes plus anciennes.
 
   - Au premier lancement, créez l'établissement (un nom, et votre nom
     tel que les élèves le verront). Sur une seconde console, choisissez
@@ -203,9 +209,10 @@ ne l'est pas.
   - « Administrer » (en haut, à côté de Séance) : rôles de cette console,
     version de l'agent de chaque poste, réglage des mises à jour, paquet
     d'installation, journal d'audit.
-  - Le dossier mises-a-jour, à côté de la console, contient l'agent de
-    cette version pour Windows et pour Linux, signé. Gardez-le à côté de
-    surveo-console : c'est lui que la console propose aux postes.
+  - Le dossier mises-a-jour, à côté de la console, contient l'agent et
+    la console de cette version pour Windows et pour Linux, signés.
+    Gardez-le à côté de surveo-console : c'est lui que la console propose
+    aux postes et aux consoles jointes.
   - Mises à jour automatiques (par défaut) : un poste plus ancien que la
     console se met à jour dès qu'il est hors séance, et redémarre seul ;
     la tuile et la liste des postes disent où il en est. Une mise à jour
@@ -216,7 +223,7 @@ ne l'est pas.
   - Le journal d'audit consigne les séances, les restrictions, les
     paquets d'installation et les mises à jour ; « Exporter… » l'enregistre
     pour un tableur.
-  Pour l'essayer : des postes en 0.5 à 0.8 et cette console. Ils
+  Pour l'essayer : des postes en 0.5 à 0.9 et cette console. Ils
   passent en {VERSION} d'eux-mêmes, hors séance.
 
   Plusieurs consoles (une seule porte le relais, celle qui a créé
@@ -272,6 +279,29 @@ ne l'est pas.
   - Le journal d'audit de la première console consigne les arrivées et
     départs des consoles jointes.
 
+  Mise à jour des consoles (à partir de la version suivante ; avec cette
+  version, on l'essaie dès qu'une console plus récente porte le relais) :
+  - Installez la nouvelle version sur la seule console qui porte le
+    relais. Chaque console jointe plus ancienne la reçoit à sa connexion,
+    signée par le projet, quel que soit le réglage des postes (« Figées »
+    ne vaut que pour eux).
+  - Version proche : la console jointe continue de fonctionner ; un
+    bandeau dit « Version … de la console prête » et propose « Redémarrer
+    pour l'installer ». Sans ce clic, elle s'installe au prochain
+    lancement de la console.
+  - Version qui ne peut plus travailler avec la console qui porte le
+    relais : la console jointe ne fait plus rien d'autre (« Cette console
+    doit d'abord être mise à jour… »), s'installe dès que la version est
+    arrivée et redémarre d'elle-même.
+  - Jamais pendant une séance : la console jointe attend sa fin, la
+    sienne ou celle à laquelle elle est jointe.
+  - « Administrer » > « Consoles de l'établissement », sur la console qui
+    porte le relais : la version de chaque console et où en est sa mise
+    à jour ; le journal dit « Console mise à jour en … (était en …) ».
+  - Une console jointe plus récente que celle qui porte le relais est
+    refusée : installez la même version sur la console qui porte le
+    relais.
+
 
 4. Limites connues de cette version
 -----------------------------------
@@ -282,8 +312,11 @@ ne l'est pas.
     autres voient les postes et modifient les plans. Si la console qui a
     ouvert une séance se ferme, aucune autre ne peut la reprendre ni la
     clôturer : elle se termine d'elle-même à l'heure prévue, ou au retour
-    de cette console. Les consoles ne se mettent pas encore à jour
-    elles-mêmes : on installe la nouvelle à la main sur chacune.
+    de cette console.
+  - Une mise à jour d'une console ne remplace que surveo-console :
+    sous Windows, WebView2Loader.dll reste celle de l'installation. Le
+    remplacement de la console en cours n'a pas encore été essayé sur un
+    vrai poste Windows.
   - Retirer une console qui a reçu le rôle établissement ne lui reprend
     pas la clé d'établissement.
   - La console détient la clé de l'établissement et la bibliothèque des

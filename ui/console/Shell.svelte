@@ -9,6 +9,7 @@
   import { ui, selection, hasRight, call, type DialogKind } from './store.svelte';
   import TopBar from './TopBar.svelte';
   import Banners from './Banners.svelte';
+  import UpdateBanner from './UpdateBanner.svelte';
   import Plan from './Plan.svelte';
   import Focus from './Focus.svelte';
   import Panel from './Panel.svelte';
@@ -44,6 +45,7 @@
 
 <div class="shell">
   <TopBar {show} />
+  <UpdateBanner />
   {#if ui.space !== 'seance'}
     {#if view.session}
       <div class="reminder" role="status">

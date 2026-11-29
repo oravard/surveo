@@ -50,7 +50,7 @@ async fn routes_between_members_of_one_establishment() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
+    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher], &surveo_protocol::ConsoleInfo::default());
     assert_eq!(next_text(&mut console).await, ToConsole::Roster { agents: vec![] });
 
     // Un poste de la salle B204 se connecte : la salle vient de son certificat.
@@ -147,7 +147,7 @@ async fn refuses_a_member_of_another_establishment() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
+    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher], &surveo_protocol::ConsoleInfo::default());
     let _ = next_text(&mut console).await;
 
     // Poste d'un autre établissement : il ne reconnaît pas le relais.
@@ -176,7 +176,7 @@ async fn refuses_stations_of_another_protocol_with_what_to_install() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", "M. Durand", &Right::ALL);
+    let mut console = relay.attach_console("console-1", "M. Durand", &Right::ALL, &surveo_protocol::ConsoleInfo::default());
     let _ = next_text(&mut console).await;
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let agent = Identity::enroll_agent(&package, "poste-1").unwrap();
@@ -209,7 +209,7 @@ async fn cast_frames_fan_out_and_keep_only_the_latest() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
+    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher], &surveo_protocol::ConsoleInfo::default());
     let _ = next_text(&mut console).await;
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let mut ws = vec![];
@@ -269,7 +269,7 @@ async fn a_station_never_reaches_another_station() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
+    let mut console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher], &surveo_protocol::ConsoleInfo::default());
     let _ = next_text(&mut console).await;
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let a = Identity::enroll_agent(&package, "poste-1").unwrap();
@@ -318,7 +318,7 @@ async fn measure_cast_to_30_stations() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
+    let console = relay.attach_console("console-1", "M. Durand", &[Right::Teacher], &surveo_protocol::ConsoleInfo::default());
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let t0 = Instant::now();
     let received = Arc::new(AtomicU64::new(0));
@@ -404,7 +404,7 @@ async fn a_console_pairs_through_the_relay_then_is_revoked() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut host = relay.attach_console("console-1", "M. Durand", &Right::ALL);
+    let mut host = relay.attach_console("console-1", "M. Durand", &Right::ALL, &surveo_protocol::ConsoleInfo::default());
     let _ = next_text(&mut host).await;
     let (secret, pubkey) = new_key();
     let request = PairRequest { pubkey, name: "Mme Martin".into(), version: "0.6.0".into() };
@@ -469,7 +469,7 @@ async fn a_late_console_gets_the_last_status_of_each_station() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut first = relay.attach_console("console-1", "M. Durand", &[Right::Teacher]);
+    let mut first = relay.attach_console("console-1", "M. Durand", &[Right::Teacher], &surveo_protocol::ConsoleInfo::default());
     let _ = next_text(&mut first).await;
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let agent = Identity::enroll_agent(&package, "poste-1").unwrap();
@@ -479,7 +479,7 @@ async fn a_late_console_gets_the_last_status_of_each_station() {
     let _ = next_text(&mut first).await; // arrivée du poste
     assert_eq!(next_text(&mut first).await, ToConsole::FromAgent { from: "poste-1".into(), msg: status.clone() });
 
-    let mut late = relay.attach_console("console-2", "Mme Martin", &[Right::Teacher]);
+    let mut late = relay.attach_console("console-2", "Mme Martin", &[Right::Teacher], &surveo_protocol::ConsoleInfo::default());
     assert!(matches!(next_text(&mut late).await, ToConsole::Roster { agents } if agents.len() == 1));
     assert_eq!(next_text(&mut late).await, ToConsole::FromAgent { from: "poste-1".into(), msg: status });
 }
@@ -510,7 +510,7 @@ async fn the_configuration_reaches_every_console_and_edits_reach_its_holder() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", relay.port());
-    let mut host = relay.attach_console("console-1", "M. Durand", &Right::ALL);
+    let mut host = relay.attach_console("console-1", "M. Durand", &Right::ALL, &surveo_protocol::ConsoleInfo::default());
     let _ = next_text(&mut host).await;
     let v2 = etab.sign_config(2, r#"{"rooms":[]}"#.into());
     host.sender.send(&FromConsole::Config { config: serde_json::to_string(&v2).unwrap() });
@@ -539,4 +539,68 @@ async fn the_configuration_reaches_every_console_and_edits_reach_its_holder() {
     host.sender.send(&FromConsole::Config { config: serde_json::to_string(&v3).unwrap() });
     assert!(matches!(next_text(&mut host).await, ToConsole::Config { .. }), "aucune réponse usurpée avant la configuration");
     assert!(matches!(next_remote(&mut ws).await, ToConsole::Config { config } if config.contains("\"serial\":3")));
+}
+
+/// Mise à jour des consoles (IMPL.md, 7.7) : la console qui porte le
+/// relais propose sa version à une console jointe et lui en sert les
+/// morceaux ; une autre console ne le peut pas ; une console trop ancienne
+/// ou plus récente est refusée avec le remède (MAJ-10).
+#[tokio::test]
+async fn the_relay_console_updates_joined_consoles() {
+    let etab = Establishment::create("Lycée test");
+    let trust = etab.trust();
+    let relay = Relay::start(RelayConfig { identity: etab.issue("relais", Role::Relay), trust: trust.clone(), port: 0, discovery: None, revocations: None })
+        .await
+        .unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let me = ConsoleInfo { version: "0.10.1".into(), platform: this_platform() };
+    let mut host = relay.attach_console("console-1", "M. Durand", &Right::ALL, &me);
+    let _ = next_text(&mut host).await;
+
+    // La console jointe dit sa version, que voit la console qui porte le relais.
+    let teacher = etab.issue_console("console-2", "Mme Martin", &[Right::Teacher]);
+    let old = ConsoleInfo { version: "0.10.0".into(), platform: this_platform() };
+    let (mut ws, _, v) = handshake::connect_console(&addr, &teacher, &trust, &old).await.unwrap();
+    assert_eq!(v, PROTOCOL_VERSION);
+    assert!(matches!(next_remote(&mut ws).await, ToConsole::Roster { .. }));
+    loop {
+        if let ToConsole::Consoles { consoles } = next_any(&mut host).await {
+            if let Some(c) = consoles.iter().find(|c| c.member == "console-2") {
+                assert_eq!((c.version.as_str(), c.platform.clone(), c.protocol), ("0.10.0", this_platform(), PROTOCOL_VERSION));
+                break;
+            }
+        }
+    }
+
+    // Proposition, demande d'un morceau, morceau servi.
+    let file = FileOffer { id: "maj-c".into(), name: "surveo-console".into(), size: 4, sha256: "x".into() };
+    let offer = ConsoleUpdate::Offer { update: UpdateOffer { manifest: "{}".into(), sig: "s".into(), file } };
+    host.sender.send(&FromConsole::Update { to: Some("console-2".into()), msg: offer.clone() });
+    assert_eq!(next_remote(&mut ws).await, ToConsole::Update { from: "console-1".into(), msg: offer.clone() });
+    let fetch = ConsoleUpdate::Fetch { file: "maj-c".into(), offset: 0, len: 4 };
+    ws.send(WsMessage::Text(serde_json::to_string(&FromConsole::Update { to: None, msg: fetch.clone() }).unwrap().into())).await.unwrap();
+    assert_eq!(next_text(&mut host).await, ToConsole::Update { from: "console-2".into(), msg: fetch });
+    host.sender.send_binary(&encode_console_frame(BinKind::Chunk, "console-2", &encode_chunk("maj-c", 0, b"prog")));
+    let frame = loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap() {
+            WsMessage::Binary(b) => break b,
+            _ => continue,
+        }
+    };
+    let (kind, from, payload) = decode_console_frame(&frame).unwrap();
+    assert_eq!((kind, from, decode_chunk(payload).unwrap()), (BinKind::Chunk, "console-1", ("maj-c", 0, &b"prog"[..])));
+
+    // Une console jointe ne propose rien à une autre.
+    let other = etab.issue_console("console-3", "M. Petit", &[Right::Teacher]);
+    let (mut ws3, _, _) = handshake::connect_console(&addr, &other, &trust, &old).await.unwrap();
+    ws3.send(WsMessage::Text(serde_json::to_string(&FromConsole::Update { to: Some("console-2".into()), msg: offer }).unwrap().into())).await.unwrap();
+    ws3.send(WsMessage::Text(serde_json::to_string(&FromConsole::Peer { to: Some("console-2".into()), msg: PeerMsg::Leave { session: "s".into() } }).unwrap().into())).await.unwrap();
+    assert!(matches!(next_remote(&mut ws).await, ToConsole::Peer { .. }), "la proposition usurpée n'est pas remise");
+
+    // Trop ancienne, ou plus récente : refusée avec le remède.
+    let e = handshake::connect_console_as(&addr, &other, &trust, &old, MIN_UPDATABLE_CONSOLE_PROTOCOL - 1).await.unwrap_err();
+    assert!(e.to_string().contains("installer sur cette console la même version que la console qui porte le relais"), "{e:#}");
+    // Plus récente, elle le voit dès le défi du relais.
+    let e = handshake::connect_console_as(&addr, &other, &trust, &old, PROTOCOL_VERSION + 1).await.unwrap_err();
+    assert!(e.to_string().contains("installer sur la console qui porte le relais la même version que celle-ci"), "{e:#}");
 }

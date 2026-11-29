@@ -37,6 +37,16 @@ pub enum Product {
     Console,
 }
 
+impl Product {
+    /// Nom du programme, sans l'extension du système.
+    pub fn program(self) -> &'static str {
+        match self {
+            Product::Agent => "surveo-agent",
+            Product::Console => "surveo-console",
+        }
+    }
+}
+
 /// Description d'un programme livré.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Release {

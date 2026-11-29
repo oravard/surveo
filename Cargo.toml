@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/surveo-protocol", "crates/surveo-identity", "crates/surveo-net", "crates/surveo-relay-core", "crates/surveo-platform", "apps/agent", "apps/console"]
+members = ["crates/surveo-protocol", "crates/surveo-identity", "crates/surveo-net", "crates/surveo-relay-core", "crates/surveo-platform", "crates/surveo-update", "apps/agent", "apps/console"]
 exclude = ["prototypes"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 license = "EUPL-1.2"
 publish = false
@@ -35,6 +35,7 @@ surveo-identity = { path = "crates/surveo-identity" }
 surveo-net = { path = "crates/surveo-net" }
 surveo-relay-core = { path = "crates/surveo-relay-core" }
 surveo-platform = { path = "crates/surveo-platform" }
+surveo-update = { path = "crates/surveo-update" }
 
 [profile.release]
 debug = false

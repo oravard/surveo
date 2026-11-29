@@ -21,6 +21,11 @@
 //! [`AgentMsg::Fetch`], [`AgentMsg::Updating`], les trames
 //! [`BinKind::Chunk`]. On peut y ajouter des champs facultatifs, jamais
 //! en retirer ni en renommer.
+//!
+//! **Formes figées depuis le protocole 10**, de même pour une console
+//! jointe d'une version plus ancienne (SPEC.md, MAJ-10 ; IMPL.md, 7.7) :
+//! [`ConsoleInfo`], [`FromConsole::Update`], [`ToConsole::Update`] et
+//! [`ConsoleUpdate`], les trames [`BinKind::Chunk`] entre consoles.
 
 use serde::{Deserialize, Serialize};
 
@@ -28,11 +33,16 @@ use serde::{Deserialize, Serialize};
 /// version plus ancienne, à partir de [`MIN_UPDATABLE_PROTOCOL`], est
 /// accepté pour sa seule mise à jour ; tout autre écart est refusé avec un
 /// motif explicite.
-pub const PROTOCOL_VERSION: u16 = 9;
+pub const PROTOCOL_VERSION: u16 = 10;
 
 /// Plus ancienne version du protocole qu'une console sait mettre à jour :
 /// la première dont l'agent sait recevoir une mise à jour.
 pub const MIN_UPDATABLE_PROTOCOL: u16 = 5;
+
+/// Plus ancienne version du protocole d'une console jointe que la console
+/// qui porte le relais sait mettre à jour : la première console qui sait
+/// recevoir une mise à jour (MAJ-10).
+pub const MIN_UPDATABLE_CONSOLE_PROTOCOL: u16 = 10;
 
 /// Taille d'un morceau de fichier. Le destinataire tire les morceaux un
 /// par un et redemande celui qui se perd (IMPL.md, 3.1).
@@ -690,12 +700,55 @@ pub enum PeerMsg {
     },
 }
 
-/// Une console connectée au relais, d'après son certificat (PAIR-11).
+/// Ce qu'une console dit d'elle à l'authentification : ce qui choisit la
+/// mise à jour à lui envoyer (MAJ-9). Forme figée (voir l'en-tête).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct ConsoleInfo {
+    pub version: String,
+    /// Au format de [`AgentInfo::platform`].
+    pub platform: String,
+}
+
+/// Une console connectée au relais, d'après son certificat (PAIR-11), avec
+/// sa version (MAJ-12).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct ConsolePresence {
     pub member: MemberId,
     pub name: String,
     pub rights: Vec<Right>,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub platform: String,
+    /// Version du protocole de la console. Plus ancienne que celle du
+    /// relais : la console n'est là que pour sa mise à jour (MAJ-10).
+    #[serde(default)]
+    pub protocol: u16,
+}
+
+impl ConsolePresence {
+    /// La console parle une version plus ancienne du protocole : elle ne
+    /// reçoit que sa mise à jour (MAJ-10).
+    pub fn outdated(&self) -> bool {
+        self.protocol < PROTOCOL_VERSION
+    }
+}
+
+/// Mise à jour d'une console jointe par la console qui porte le relais
+/// (MAJ-9), à travers le relais. Forme figée (voir l'en-tête).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ConsoleUpdate {
+    /// Console qui porte le relais → console jointe : la version proposée.
+    Offer { update: UpdateOffer },
+    /// Console jointe → console qui porte le relais : version refusée,
+    /// avec le motif.
+    Refused { version: String, reason: String },
+    /// Envoyer ce morceau de la version : réponse en trame
+    /// [`BinKind::Chunk`].
+    Fetch { file: String, offset: u64, len: u32 },
+    /// Où en est la mise à jour `version` de la console jointe (MAJ-11).
+    Updating { version: String, state: UpdateState },
 }
 
 /// Console → relais.
@@ -730,6 +783,14 @@ pub enum FromConsole {
     },
     /// Message à la console `to`, ou à toutes les autres (MULTI-1).
     Peer { to: Option<MemberId>, msg: PeerMsg },
+    /// Mise à jour d'une console (MAJ-9) : de la console qui porte le
+    /// relais à la console `to`, ou d'une console jointe (`to` vide) à
+    /// celle qui porte le relais. Forme figée (voir l'en-tête).
+    Update {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<MemberId>,
+        msg: ConsoleUpdate,
+    },
 }
 
 /// Relais → agent.
@@ -860,6 +921,10 @@ pub enum ToConsole {
     /// Message de la console `from`, avec son nom et ses rôles lus dans
     /// son certificat.
     Peer { from: MemberId, name: String, rights: Vec<Right>, msg: PeerMsg },
+    /// Mise à jour d'une console, venue de la console `from` (MAJ-9). Une
+    /// console jointe ne la reçoit que de celle qui porte le relais. Forme
+    /// figée (voir l'en-tête).
+    Update { from: MemberId, msg: ConsoleUpdate },
 }
 
 /// Nature d'une trame binaire.
@@ -1085,6 +1150,37 @@ mod tests {
         let fetch = AgentMsg::Fetch { file: "maj-1".into(), offset: 0, len: 9 };
         assert_eq!(serde_json::to_string(&fetch).unwrap(), r#"{"t":"fetch","file":"maj-1","offset":0,"len":9}"#);
         assert_eq!(cmd_rights(&cmd), &[Right::Technician]);
+    }
+
+    /// Ce qu'une console jointe d'une version plus ancienne reçoit et
+    /// envoie pour sa mise à jour ne change jamais de forme non plus.
+    #[test]
+    fn console_update_messages_keep_their_shape() {
+        let file = FileOffer { id: "maj-c".into(), name: "surveo-console".into(), size: 3, sha256: "ab".into() };
+        let offer = ToConsole::Update { from: "console-1".into(), msg: ConsoleUpdate::Offer { update: UpdateOffer { manifest: "{}".into(), sig: "00".into(), file } } };
+        let s = serde_json::to_string(&offer).unwrap();
+        assert_eq!(
+            s,
+            r#"{"t":"update","from":"console-1","msg":{"t":"offer","update":{"manifest":"{}","sig":"00","file":{"id":"maj-c","name":"surveo-console","size":3,"sha256":"ab"}}}}"#
+        );
+        let later = s.replacen(r#""from":"console-1""#, r#""from":"console-1","seal":"x""#, 1);
+        assert_eq!(serde_json::from_str::<ToConsole>(&later).unwrap(), offer);
+        let to_host = |msg| serde_json::to_string(&FromConsole::Update { to: None, msg }).unwrap();
+        assert_eq!(to_host(ConsoleUpdate::Fetch { file: "maj-c".into(), offset: 0, len: 9 }), r#"{"t":"update","msg":{"t":"fetch","file":"maj-c","offset":0,"len":9}}"#);
+        assert_eq!(
+            to_host(ConsoleUpdate::Updating { version: "0.10.1".into(), state: UpdateState::Ready }),
+            r#"{"t":"update","msg":{"t":"updating","version":"0.10.1","state":{"t":"ready"}}}"#
+        );
+        assert_eq!(
+            to_host(ConsoleUpdate::Refused { version: "0.10.1".into(), reason: "non".into() }),
+            r#"{"t":"update","msg":{"t":"refused","version":"0.10.1","reason":"non"}}"#
+        );
+        let to = serde_json::to_string(&FromConsole::Update { to: Some("c".into()), msg: ConsoleUpdate::Fetch { file: "f".into(), offset: 1, len: 2 } }).unwrap();
+        assert_eq!(to, r#"{"t":"update","to":"c","msg":{"t":"fetch","file":"f","offset":1,"len":2}}"#);
+        assert_eq!(serde_json::to_string(&ConsoleInfo { version: "0.10.0".into(), platform: "linux-x86_64".into() }).unwrap(), r#"{"version":"0.10.0","platform":"linux-x86_64"}"#);
+        // Une console d'avant ne disait pas sa version.
+        let old: ConsolePresence = serde_json::from_str(r#"{"member":"c","name":"M. Petit","rights":[]}"#).unwrap();
+        assert!(old.outdated() && old.version.is_empty());
     }
 
     fn cmd_rights(m: &ToAgent) -> &'static [Right] {

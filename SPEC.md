@@ -1511,7 +1511,8 @@ intervenir poste par poste.
   appairée n'active pas le relais intégré : elle se joint au relais de
   l'établissement, qu'elle retrouve comme un poste (DECOUV-1), et dit à
   quel relais elle est jointe et si elle l'est. Les mises à jour des
-  postes viennent de la console qui porte le relais.
+  postes et des consoles jointes viennent de la console qui porte le
+  relais (MAJ-9).
 
 ### 7.4 Découverte du relais
 
@@ -1607,6 +1608,40 @@ intervenir poste par poste.
   fin de la séance, en installation, refusée ou échouée, avec le motif).
   Les mises à jour proposées, refusées, échouées et installées, et les
   changements de réglage, sont consignés au journal d'audit (AUDIT-1).
+- **MAJ-9** — Une console jointe (RELAIS-7) reçoit la version de la
+  console qui porte le relais, pour son système, signée par le projet
+  Surveo comme celle des postes (MAJ-2) : installer une nouvelle version
+  sur cette seule console suffit pour mettre à jour toutes les consoles
+  de l'établissement, comme toute la salle (MAJ-7). Une console ne reçoit
+  jamais une version plus ancienne que la sienne. Les consoles suivent
+  toujours cette version : le réglage « figées » (MAJ-5) ne vaut que pour
+  les postes. La mise à jour ne change que le programme : la console
+  garde son identité, ses salles, sa bibliothèque et son journal.
+- **MAJ-10** — Une console jointe d'une version qui ne peut plus
+  travailler avec la console qui porte le relais se joint quand même,
+  pour recevoir sa mise à jour, et ne fait rien d'autre d'ici là ; elle
+  le dit : « Mise à jour de cette console en 0.11.0 : téléchargement
+  40 % ». Une console jointe plus récente que celle qui porte le relais
+  est refusée avec le remède : « installer la même version sur la console
+  qui porte le relais ». Une console trop ancienne pour être mise à jour
+  ainsi est refusée avec le sien : « installer sur cette console la même
+  version que la console qui porte le relais ».
+- **MAJ-11** — Une console n'installe pas sa mise à jour pendant une
+  séance dont elle est responsable ou à laquelle elle est jointe (MAJ-4).
+  Hors séance :
+  - une console qui ne peut plus travailler avec le relais l'installe dès
+    qu'elle est prête et redémarre d'elle-même ;
+  - une console qui peut encore travailler avec lui (version proche) le
+    propose : « Version 0.10.1 prête : Redémarrer pour l'installer » ;
+    sinon, elle l'installe à son lancement suivant.
+
+  Après le redémarrage, la console se joint de nouveau au relais d'elle-
+  même. Si la nouvelle version ne démarre pas, l'ancienne reprend sa
+  place et l'échec est dit.
+- **MAJ-12** — La console qui porte le relais montre, console par
+  console, sa version et où en est sa mise à jour, comme pour les postes
+  (MAJ-8). Les mises à jour de console proposées, refusées, échouées et
+  installées sont consignées à son journal d'audit (AUDIT-1).
 
 ### 7.7 Démarrage et état propre
 
@@ -1645,6 +1680,14 @@ intervenir poste par poste.
    redémarrent, sans être touchés ; un poste éteint le fait à son retour.
 10. Versions figées : aucun poste ne change de version tant que le
     référent n'a pas décidé de la mise à jour.
+11. Le référent installe une nouvelle version sur la console qui porte
+    le relais seulement : les consoles jointes, hors séance, se mettent à
+    jour, redémarrent et se joignent de nouveau au relais, sans être
+    touchées ; une console éteinte le fait à son retour.
+12. Une version de console non signée par le projet, poussée par un
+    relais, est refusée par la console jointe.
+13. Une console jointe dans une séance n'installe la version reçue qu'à
+    la fin de la séance.
 
 ### 7.9 Décisions
 
@@ -1722,6 +1765,19 @@ intervenir poste par poste.
     (ROLE-1, ROLE-3) ;
   - les listes communes s'ajoutent aux listes de l'enseignant, qui
     restent les siennes (WEB-4, APP-4).
+- 29 novembre 2026, à l'étape 10 (IMPL.md, 7.7), choix de
+  l'utilisateur : MAJ-9 à MAJ-12 proposés et réalisés.
+  - Une console qui ne peut plus travailler avec le relais installe sa
+    mise à jour dès qu'elle est prête, hors séance, et redémarre ; une
+    console d'une version proche propose de redémarrer, et l'installe
+    sinon à son lancement suivant.
+  - Les consoles ne sont jamais figées : elles suivent la console qui
+    porte le relais ; le réglage « figées » reste celui des postes.
+  - Une console jointe plus récente que celle qui porte le relais est
+    refusée, avec le remède : une seule source de versions, et jamais de
+    retour en arrière.
+  - La version 0.10 est la première console qui se met à jour : elle
+    s'installe à la main une dernière fois sur chaque console.
 
 ### 7.10 Questions ouvertes
 
@@ -1738,8 +1794,9 @@ intervenir poste par poste.
 - Un même poste physique peut-il porter deux rattachements (deux
   établissements partageant une salle) ?
 - Avec un relais d'établissement autonome, qui ne détient pas la clé
-  d'établissement, quelle console tiendra la configuration (RECONF-6) :
-  une console désignée, ou toute console qui détient la clé ?
+  d'établissement, quelle console tiendra la configuration (RECONF-6) et
+  livrera les versions aux postes et aux consoles (MAJ-7, MAJ-9) : une
+  console désignée, ou toute console qui détient la clé ?
 
 ---
 

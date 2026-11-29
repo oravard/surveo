@@ -5,9 +5,10 @@
 #
 # Résultat dans dist/ : surveo-<version>-linux.tar.gz et
 # surveo-<version>-windows.zip, avec leurs empreintes SHA-256. Chaque
-# archive porte aussi, dans mises-a-jour/, l'agent de cette version pour
-# chaque système, signé par la clé du projet : la console le propose aux
-# postes plus anciens (SPEC.md, 7.6 ; IMPL.md, 7.5).
+# archive porte aussi, dans mises-a-jour/, l'agent et la console de cette
+# version pour chaque système, signés par la clé du projet : la console
+# qui porte le relais les propose aux postes et aux consoles jointes plus
+# anciens (SPEC.md, 7.6 ; IMPL.md, 7.5 et 7.7).
 #
 # La clé du projet est lue dans $SURVEO_CLE_PROJET, par défaut
 # ~/.config/surveo/cle-projet.json ; elle ne doit jamais entrer dans le
@@ -33,20 +34,22 @@ fi
 
 rm -rf dist && mkdir -p dist
 
-# Agents signés, livrés avec la console (MAJ-1, MAJ-2).
+# Agents et consoles signés, livrés avec la console (MAJ-1, MAJ-2, MAJ-9).
 UPDATES=dist/mises-a-jour
 if [[ -f "$KEY" ]]; then
   echo "== Mises à jour signées"
   mkdir -p "$UPDATES"
-  sign() { # $1 = plateforme, $2 = programme, $3 = nom livré
-    cp "$2" "$UPDATES/$3"
-    target/release/surveo-signer signer "$KEY" agent "$1" "$VERSION" "$UPDATES/$3" > /dev/null
-    target/release/surveo-signer verifier "$UPDATES/$3.maj"
+  sign() { # $1 = agent|console, $2 = plateforme, $3 = programme, $4 = nom livré
+    cp "$3" "$UPDATES/$4"
+    target/release/surveo-signer signer "$KEY" "$1" "$2" "$VERSION" "$UPDATES/$4" > /dev/null
+    target/release/surveo-signer verifier "$UPDATES/$4.maj"
   }
-  sign linux-x86_64 target/release/surveo-agent "surveo-agent-$VERSION-linux-x86_64"
-  if [[ "${1:-}" != "--linux-seul" ]]; then
-    sign windows-x86_64 target/$WIN/release/surveo-agent.exe "surveo-agent-$VERSION-windows-x86_64.exe"
-  fi
+  for p in agent console; do
+    sign $p linux-x86_64 target/release/surveo-$p "surveo-$p-$VERSION-linux-x86_64"
+    if [[ "${1:-}" != "--linux-seul" ]]; then
+      sign $p windows-x86_64 target/$WIN/release/surveo-$p.exe "surveo-$p-$VERSION-windows-x86_64.exe"
+    fi
+  done
 else
   echo "!! Clé du projet introuvable ($KEY) : archives sans mises à jour" >&2
 fi
