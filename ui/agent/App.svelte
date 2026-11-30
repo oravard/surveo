@@ -2,7 +2,8 @@
   // Fenêtres de l'agent, choisies par l'ancre de l'adresse (main.rs) :
   // #indicator (REJ-4, MAIT-1), #identify/<numéro> (SALLE-4), #pause
   // (ECRAN-1), #notice (AGENT-4), #panel (AGENT-3), #poll (SONDAGE-2),
-  // #message (MSG-2), #cast (DIFF-2), #consent (DIFF-4), #error.
+  // #message (MSG-2), #cast (DIFF-2), #consent (DIFF-4), #vigil (SENS-16),
+  // #error.
   import Indicator from './Indicator.svelte';
   import Identify from './Identify.svelte';
   import Pause from './Pause.svelte';
@@ -13,6 +14,7 @@
   import MessageCard from './MessageCard.svelte';
   import CastView from './CastView.svelte';
   import Consent from './Consent.svelte';
+  import VigilNotice from './VigilNotice.svelte';
 
   const route = location.hash.slice(1);
   // Le CSS de toutes les fenêtres est livré d'un bloc : chaque fenêtre ne
@@ -38,6 +40,8 @@
   <CastView />
 {:else if route === 'consent'}
   <Consent />
+{:else if route === 'vigil'}
+  <VigilNotice />
 {:else}
   <StartupError />
 {/if}

@@ -270,9 +270,14 @@ implémentation par OS (éprouvées par les prototypes `capture` et
 Éprouvé par le prototype `classifieur` (5.1) :
 
 - **Classifieurs locaux** exécutés sur le poste par ONNX Runtime depuis
-  Rust (IA-2, SENS-3) ; le modèle n'est pas livré avec l'agent, il est
-  téléchargé depuis le relais à l'activation du module et chargé
-  seulement tant qu'il est actif (SENS-2). Rien n'est exfiltré.
+  Rust (IA-2, SENS-3) ; le modèle n'est pas livré avec l'agent : livré
+  avec la console et signé par la clé du projet, il est tiré par le
+  relais à l'activation du module, et chargé seulement pendant les
+  séances où l'analyse a lieu (SENS-2, SENS-11 ; 5.3). Rien n'est
+  exfiltré.
+- Le **texte saisi** est lu par l'accessibilité du système (UI
+  Automation, AT-SPI), dans le champ qui a le focus, sans hook clavier
+  (SENS-8 ; 5.3).
 - Le **repérage des jeux** (5.2) n'a pas besoin de modèle : une liste de
   référence livrée dans l'agent, en Rust pur, sans ONNX Runtime.
 - **IA générative** : les requêtes passent par le relais de l'enseignant,
@@ -287,16 +292,16 @@ communes :
 | Crate | Dossier | Rôle |
 |---|---|---|
 | `surveo-protocol` | `crates/` | Messages de contrôle et trames binaires, version du protocole. Partagée par tous. |
-| `surveo-identity` | `crates/` | Clé d'établissement, certificats de membre et rôles, paquet de rattachement (6.1, 6.2) ; appairage par code et liste signée des consoles retirées (6.4) ; versions signées par la clé du projet, et l'outil `surveo-signer` qui les signe (7.5) ; configuration de l'établissement signée (7.6). |
+| `surveo-identity` | `crates/` | Clé d'établissement, certificats de membre et rôles, paquet de rattachement (6.1, 6.2) ; appairage par code et liste signée des consoles retirées (6.4) ; versions et module de vigilance signés par la clé du projet, et l'outil `surveo-signer` qui les signe (7.5, 5.3) ; configuration de l'établissement signée (7.6). |
 | `surveo-net` | `crates/` | WebSocket sur TLS, authentification mutuelle liée à la session TLS, recherche du relais sur le réseau local. |
 | `surveo-relay-core` | `crates/` | Moteur du relais, autonome ou embarqué dans la console (7.4). |
-| `surveo-platform` | `crates/` | Capacités par OS : capture d'écran, démarrage de session, proxy de l'utilisateur, applications de la session et fenêtre au premier plan, fichiers de l'utilisateur (Documents, ouverture), dossiers. |
+| `surveo-platform` | `crates/` | Capacités par OS : capture d'écran, démarrage de session, proxy de l'utilisateur, applications de la session et fenêtre au premier plan, texte du champ où l'utilisateur écrit (accessibilité), fichiers de l'utilisateur (Documents, ouverture), dossiers. |
 | `surveo-update` | `crates/` | Mise à jour d'un programme par le relais, commune à l'agent et à la console jointe : version proposée vérifiée, tirée et gardée prête ; remplacement de l'exécutable et relance ; verrou d'instance (7.5, 7.7). |
 | `surveo-agent` | `apps/agent/` | Agent du poste élève : un cœur sans interface (`lib`) et l'application Tauri (`main`). |
 | `surveo-console` | `apps/console/` | Console : un cœur sans interface (`lib`, dont la liaison d'une console jointe au relais d'une autre, la configuration de l'établissement et plusieurs consoles sur une séance), l'application Tauri qui embarque le relais ou se joint à celui de l'établissement (`main`). |
 
 Le binaire relais autonome (relais d'établissement ou hébergé) viendra
-avec l'étape 15 ; le moteur est déjà le même.
+avec l'étape 16 ; le moteur est déjà le même.
 
 - **Interfaces** : Svelte 5 et TypeScript, construites par Vite, dans
   `ui/` : un seul projet npm, deux interfaces (`ui/console`,
@@ -313,7 +318,8 @@ avec l'étape 15 ; le moteur est déjà le même.
   Fedora, cible `x86_64-pc-windows-gnu`), et assemble dans `dist/` une
   archive par système, avec la notice d'essai (`scripts/LISEZMOI.txt`),
   les agents et les consoles des deux systèmes signés par la clé du
-  projet (`mises-a-jour/`, 7.5, 7.7) et les empreintes SHA-256.
+  projet (`mises-a-jour/`, 7.5, 7.7), le module de vigilance signé
+  (`module-vigilance/`, 5.3) et les empreintes SHA-256.
 
 ### Ordre de réalisation (phase 4)
 
@@ -327,7 +333,7 @@ l'utilisateur, où il est administrateur). Chaque incrément est vertical
 (du poste à la console) et s'achève par un build des trois composants.
 Les premiers builds peuvent être non signés en Authenticode — testables
 parce que l'utilisateur est administrateur de ses postes ; la signature
-Authenticode est formalisée à l'étape 15 (INST-7). À partir de l'étape 5,
+Authenticode est formalisée à l'étape 16 (INST-7). À partir de l'étape 5,
 les agents se mettent à jour par la console (7.5).
 
 1. **Séance minimale (et socle)** — fait ([1.2](#12-séance-minimale)) :
@@ -371,14 +377,20 @@ les agents se mettent à jour par la console (7.5).
 11. **Repérage des jeux** — fait ([5.2](#52-repérage-des-jeux)) : premier
     classifieur d'activité, sur le poste ; une pastille sur la tuile ;
     désactivable par l'établissement et pour la séance (chap. 5).
-12. **Module de harcèlement et de détresse** : modèle téléchargé depuis
-    le relais à l'activation, ONNX Runtime, alertes aux destinataires
-    désignés (chap. 5).
-13. **IA générative via le relais** : fournisseur choisi côté console,
+12. **Module de harcèlement et de détresse** — fait
+    ([5.3](#53-détection-de-harcèlement-et-de-détresse)) : module signé
+    livré avec la console et tiré par les postes à l'activation, texte
+    lu par l'accessibilité, ONNX Runtime, alertes discrètes aux consoles
+    désignées ; modèle de l'ancienne version, en essai (chap. 5).
+13. **Modèle de harcèlement et de détresse réentraîné** : des phrases
+    scolaires neutres et un jeu d'essai indépendant, pour que le modèle
+    ne signale plus des phrases ordinaires ; livré comme une nouvelle
+    version du module (chap. 5).
+14. **IA générative via le relais** : fournisseur choisi côté console,
     TP et sondages proposés, aide de l'IA à l'élève (chap. 5).
-14. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
+15. **Données et RGPD** : conservation, traçabilité en option, kit RGPD
     (chap. 8).
-15. **Durcissement et diffusion** : signature du code et soumission aux
+16. **Durcissement et diffusion** : signature du code et soumission aux
     éditeurs d'antivirus (INST-7, 7.3), paquets d'installation, relais
     d'établissement et hébergé, configuration de poste poussée aux
     agents et changement de relais (RECONF-1 à RECONF-3), deux modes de
@@ -492,6 +504,17 @@ s'éclaircira en avançant).
   référence livrée dans l'agent, sans modèle appris : l'ancien modèle de
   titres ne reconnaissait que les jeux de son corpus synthétique
   (SPEC.md, 5.9 ; 5.2).
+- 29 novembre 2026, à l'étape 12, choix de l'utilisateur : le texte est
+  lu par l'accessibilité du système, dans le champ qui a le focus ; le
+  module (modèle, ONNX Runtime des deux systèmes, runtime Visual C++)
+  est livré dans l'archive de la console et signé par la clé du projet ;
+  deux niveaux d'alerte, discrètes ; alertes à la console responsable et
+  aux consoles désignées. Mesuré en cours d'étape : le modèle de
+  l'ancienne version alerte sur des phrases ordinaires de classe ;
+  l'étape livre la mécanique avec ce modèle, en essai, et une étape 13
+  le réentraîne ; les suivantes sont renumérotées (IA générative : 14 ;
+  données et RGPD : 15 ; durcissement et diffusion : 16) (SPEC.md, 5.9 ;
+  5.3).
 
 ### Questions ouvertes
 
@@ -1741,8 +1764,8 @@ jointe reçoit la 0.11 de celle qui porte le relais (7.7).
 
 **Règles couvertes** : CLASS-1 à CLASS-11, IA-4 et IA-5 pour le
 repérage, IA-6 ; critères 1, 2, 5 et 9 à 11 du chapitre 5 de SPEC.md.
-Hors de la tranche : le module de harcèlement et de détresse (étape 12)
-et l'IA générative (étape 13).
+Hors de la tranche : le module de harcèlement et de détresse (étape 12,
+5.3) et l'IA générative (étape 14).
 
 **Pourquoi une liste et non un modèle** : l'ancienne version avait un
 modèle de titres de fenêtres (TF-IDF sur les n-grammes de 1 à 3 mots,
@@ -1881,6 +1904,268 @@ Aucun défaut trouvé ainsi.
 - Un titre qui nomme un jeu sans en être un (une page qui en parle, hors
   Wikipédia) donne une fausse indication ; c'est une indication, à
   vérifier par l'enseignant (CLASS-3).
+
+### 5.3 Détection de harcèlement et de détresse
+
+Douzième tranche de la phase 4. Version 0.12.0, protocole 12 : une
+console 0.12 met à jour les agents 0.5 à 0.11 (7.5) ; une console 0.10
+ou 0.11 jointe reçoit la 0.12 de celle qui porte le relais (7.7).
+
+**Règles couvertes** : SENS-1 à SENS-16, IA-4 et IA-6 pour le module,
+SENSC-1 ; critères 1, 3 à 5 et 12 à 15 du chapitre 5 de SPEC.md. Hors de
+la tranche : le réentraînement du modèle (étape 13), la trace des alertes
+au journal (SENSC-2, étape 15) ; le mode projection (9.6) n'existe pas
+encore, et ne masque donc rien.
+
+**Pourquoi l'accessibilité** : l'ancienne version comptait les frappes
+par un hook clavier global, impossible sous Wayland et typique d'un
+enregistreur de frappe. Un lecteur d'écran, lui, lit le texte du champ
+qui a le focus par les interfaces d'accessibilité du système : c'est ce
+que fait l'agent, sans jamais voir une touche (SENS-8).
+
+**Module** : un dossier `module-vigilance/` à côté de la console, dans
+les deux archives.
+
+| Fichier | Système | Taille |
+|---|---|---|
+| `modele.onnx` (CamemBERT, INT8 sur 7 bits, 5.1) | tous | 111,5 Mo |
+| `tokenizer.json`, `labels.json` | tous | 2,4 Mo |
+| `linux-x86_64/libonnxruntime.so` (1.31.1) | Linux | 29,3 Mo |
+| `windows-x86_64/onnxruntime.dll` (1.31.1) | Windows | 17,3 Mo |
+| `windows-x86_64/msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | Windows | 0,8 Mo |
+| `module.maj` : description signée | — | — |
+
+Un poste tire 143 Mo (Linux) ou 132 Mo (Windows). La description
+(`surveo_identity::release::Module`) donne la version du modèle, ses
+classes, et chaque fichier avec son système, sa taille et son empreinte ;
+elle est signée par la clé du projet sous un libellé propre
+(`surveo-module-v1`) : une version signée ne passe pas pour un module, ni
+l'inverse. Un nom de fichier avec un chemin est refusé.
+`surveo-signer module CLE VERSION DOSSIER` la signe, `verifier-module`
+la contrôle. `scripts/build.sh` copie le dossier source, le signe sous
+`MODULE_VERSION` (1), qui ne change qu'avec le modèle, et l'ajoute aux
+deux archives : elles passent à 158 Mo (Linux) et 165 Mo (Windows).
+
+Le dossier source n'est pas versionné : `$SURVEO_MODULE`, par défaut
+`~/.local/share/surveo-build/module-vigilance`. Il se refait ainsi : le
+modèle `model-int8.onnx`, `tokenizer.json` et `labels.json` du prototype
+`classifieur` (5.1) ; ONNX Runtime 1.31.1 officiel des deux systèmes ;
+le runtime Visual C++ tiré du redistribuable de Microsoft
+(`vc_redist.x64.exe`, ouvert par `cabextract`), que Microsoft autorise à
+livrer à côté d'un programme (5.1, enseignement 4).
+
+**Console** (`apps/console/src/engine/vigil.rs`) : au démarrage, la
+console qui porte le relais (ou pas encore installée) lit
+`module-vigilance/` (ou `--module`) : signature et taille de chaque
+fichier ; les postes vérifient les empreintes. Le réglage
+(`VigilConfig`, consoles désignées) est dans la configuration signée de
+l'établissement (7.6), désactivé par défaut ; `ConfigEdit::SetVigil`,
+rôle établissement, l'entre au journal (« Détection de harcèlement et de
+détresse activée », « …désactivée », « Destinataires des alertes de
+vigilance modifiés »), avec le nom des consoles. La console qui porte le
+relais envoie `Command::Vigil` : à chaque poste qui se connecte si le
+module est activé, à tous à chaque changement, et « désactivé » à un
+poste qui annonce encore le module ; un poste personnel reçoit
+« désactivé » (IA-6) ; un poste reçoit les fichiers de son système. Elle
+sert les morceaux, comme une mise à jour. Une alerte reçue reste en
+mémoire (50 au plus) jusqu'à « Vu » ou la fermeture : rien sur le disque
+ni au journal (SENSC-1).
+
+**Protocole 12** (`crates/surveo-protocol`) : `Command::Vigil` porte un
+`VigilSetting` (`ModuleOffer` : description signée et fichiers ; consoles
+désignées), rôle établissement : la console qui porte le relais le
+détient toujours, puisqu'elle signe la configuration.
+`AgentMsg::Status::vigil` dit où en est le module (`VigilState` :
+téléchargement, prêt, échec). `AgentMsg::Alert` porte les consoles
+destinataires et une `VigilAlert` (séance, enseignant, `AlertLevel`,
+`AlertMotive`) : ni texte ni probabilités. Le relais ne la remet qu'aux
+consoles qu'elle nomme, et non à toutes comme les autres messages d'un
+poste.
+
+**Agent** (`apps/agent/src/vigil/`) :
+
+- `module.rs` : vérifie la signature, le module (`vigilance`) et que
+  chaque fichier proposé est celui de la description, pour son système ;
+  tire les fichiers un par un, morceau par morceau, et vérifie chaque
+  empreinte ; un fichier inchangé est recopié de la version installée.
+  Rangement : `vigilance/module.json` (description signée et consoles
+  désignées), `vigilance/<version>/`. Désactivé, tout est effacé. Le
+  module installé est revérifié au démarrage (signature, tailles).
+- `sentences.rs` : le champ est relu chaque seconde ; une phrase est
+  terminée par `.`, `!`, `?`, `…` suivis d'un blanc ou de la fin, ou par
+  un retour à la ligne (« 3.5 » et « www.site.fr » ne coupent pas) ; la
+  dernière l'est aussi quand le champ se vide ou est remplacé (rien de
+  commun au début), perd le focus, ou reste 4 s sans changer. Le texte
+  d'un champ qui prend le focus est tenu pour vu. Chaque phrase de 4
+  lettres au moins est analysée une fois : on garde son empreinte (sans
+  casse ni ponctuation finale), en mémoire, 4 096 au plus, oubliées à la
+  fin de la séance.
+- `model.rs` : ONNX Runtime chargé depuis le module (`ort` en chargement
+  dynamique, une fois par processus) ; sous Windows, `SetDllDirectoryW`
+  sur le dossier du module, pour que `onnxruntime.dll` y trouve le
+  runtime Visual C++. Découpage en mots sans remplissage, coupé à 128
+  jetons ; un fil d'exécution.
+- `alerts.rs` : une phrase est repérée si la classe la plus probable est
+  sensible et vaut au moins 0,80 (`THRESHOLD`) ; « toxique » donne
+  « Propos insultants ou violents », « harcèlement » « Harcèlement
+  possible », « détresse » « Détresse possible ». Détresse : Préoccupant
+  d'emblée ; sinon À surveiller, puis Préoccupant à la troisième phrase
+  repérée en 10 min. Le même motif au même niveau n'est pas répété
+  avant 10 min ; un niveau qui monte part aussitôt.
+- `mod.rs` : un fil « vigilance » relit le champ chaque seconde. Il met
+  en place le classifieur et la lecture dans une séance, hors examen,
+  sur un poste de salle, le module prêt (SENS-11), et les défait sinon :
+  le modèle n'occupe la mémoire que pendant ces séances. Un modèle qui
+  ne se charge pas est signalé à la console et réessayé à la séance
+  suivante. Les alertes vont à la console qui a relié le poste à la
+  séance et aux consoles désignées. La lecture et le classifieur sont
+  remplaçables (`AgentSetup::vigil_engine`), pour les essais.
+- L'indicateur dit « Ce que vous écrivez est analysé sur ce poste, sans
+  être transmis ni gardé. » tant que l'analyse a lieu, et s'élargit pour
+  que ses lignes se lisent entières ; la fenêtre « Analyse de ce que vous
+  écrivez » s'ouvre au premier plan à chaque séance (SENS-16).
+
+**Lecture du texte** (`crates/surveo-platform/src/typing.rs`) :
+
+- Windows : UI Automation sur un fil à lui (COM, appartement
+  multithread) : `GetFocusedElement` ; ni mot de passe
+  (`CurrentIsPassword`) ni ce programme ; modifiable si son
+  `ValuePattern` n'est pas en lecture seule, ou, sans lui, si c'est un
+  champ d'édition, ou un document avec `TextEditPattern` (une page web en
+  lecture n'est pas lue). Le texte vient du `TextPattern`, sinon de la
+  valeur ; au-delà de 4 000 caractères, le paragraphe du curseur.
+- Linux : AT-SPI par le crate `atspi` (sur le zbus déjà présent), Wayland
+  compris. On suit les changements d'état « focused » ; si l'objet suivi
+  n'a plus le focus, ou au début, on cherche dans la fenêtre active de
+  chaque application l'objet qui l'a (1 500 objets et 1,5 s au plus,
+  une fois par 10 s). Les applications sont prises sur le bus
+  d'accessibilité lui-même et non dans le registre, où toutes ne
+  s'inscrivent pas (essai ci-dessous). Ni rôle mot de passe, ni objet non
+  modifiable, ni ce programme (PID de la connexion). Au-delà de 4 000
+  caractères, le paragraphe du curseur.
+- Firefox, Chromium et Qt n'exposent leur accessibilité que si
+  `org.a11y.Status.IsEnabled` est posé, et Firefox seulement à son
+  lancement. L'agent le pose donc dès que le module est prêt sur un poste
+  de salle, c'est-à-dire dès l'ouverture de la session de l'élève, avant
+  ses applications ; il le rétablit quand le module part. Un fichier
+  (`accessibilite-a-retablir`) le note avant de le poser : après un arrêt
+  brutal, le réglage est rétabli au démarrage suivant. Sous GNOME, ce
+  réglage est enregistré dans dconf (`toolkit-accessibility`).
+- Deux exemples de diagnostic, non livrés : `cargo run -p surveo-platform
+  --example champ` affiche chaque seconde le champ lu ; `--example
+  arbre` affiche les applications et objets du bus d'accessibilité.
+
+**Mesures** (29 novembre 2026, i9-13900K, par le code de l'agent :
+`cargo test -p surveo-agent --release real_model -- --ignored
+--nocapture`) : modèle chargé en 0,6 s (3,8 s à froid), 10,8 ms par
+phrase. Sur les 5 170 phrases de validation du corpus (5.1), au seuil
+0,80 :
+
+| Classe | Phrases | Repérées avec ce motif | Avec un autre |
+|---|---|---|---|
+| neutre | 2 130 | — | 141 (6,6 %) |
+| toxique | 1 828 | 1 614 (88,3 %) | 3 |
+| détresse | 544 | 538 (98,9 %) | 1 |
+| harcèlement | 668 | 656 (98,2 %) | 1 |
+
+Le seuil change peu de chose (0,50 : 7,1 % des phrases neutres repérées
+et 6,4 % des sensibles manquées ; 0,95 : 5,5 % et 9,0 %) : le modèle est
+très sûr de lui. Mais sur 16 phrases ordinaires de classe, il en repère
+5, avec une probabilité de 0,88 à 1,00 : « Monsieur, mon ordinateur est
+trop lent aujourd'hui. », « Mon frère m'a dit que le contrôle de maths
+était difficile. » et « J'ai oublié mon mot de passe de l'ENT. »
+(détresse), « On doit rendre le TP pour quand ? » et « Ce logiciel est
+vraiment nul, il plante tout le temps. » (harcèlement). Les 5 phrases à
+repérer le sont toutes. Cause : dans le corpus, la détresse est faite de
+phrases courtes à la première personne, le harcèlement contient du bruit
+synthétique scolaire mal étiqueté (« G travaille en mathématiques sous
+pression ptdr »), et le neutre n'est que tweets et charabia. Une garde par
+mots-clés n'y remédie pas : seules 4 % des phrases de détresse du corpus
+contiennent un marqueur explicite. D'où l'étape 13 et la mention « Modèle
+en essai » dans Administrer (SPEC.md, 5.9).
+
+**Tests** (`cargo test`, 229, et deux mesures ignorées par défaut) :
+description d'un module signée, refusée par une autre clé, retouchée,
+présentée comme une version, ou avec un chemin, et ses fichiers par
+système ; fichiers du système du poste tirés, vérifiés et gardés après un
+redémarrage, destinataires changés sans rien retirer, nouvelle version
+qui ne retire que le fichier changé, tout effacé à la désactivation ;
+module non signé ou fichier substitué refusés sans rien tirer, fichier
+abîmé signalé, morceau perdu redemandé ; phrases (ponctuation, nombres,
+adresses, retours à la ligne), une seule fois, fin par champ vidé, focus
+perdu ou attente, texte déjà présent tenu pour vu, phrases trop courtes ;
+motifs au seuil, détresse Préoccupant d'emblée, montée à la troisième
+phrase, pas de répétition avant 10 min ; console : module vérifié au
+démarrage, activation par l'établissement et refus sans le rôle,
+fichiers selon le système, rien pour un poste personnel, morceaux
+servis, état des postes, désactivation envoyée à tous et au poste qui
+revient avec le module, activation demandée par une console jointe du
+rôle établissement, alertes gardées par la seule console nommée, séance
+d'une autre console nommée, « Vu », rien après un redémarrage ni au
+journal ; protocole : forme des messages, rôle exigé. De bout en bout, à
+travers le relais réel, avec un classifieur et un champ d'essai : le
+module activé est tiré et dit prêt, l'indicateur et l'information
+paraissent, une phrase de détresse envoyée donne une alerte Préoccupant
+à la console responsable et à la console désignée et pas à une troisième,
+une phrase ordinaire ne donne rien, l'examen suspend l'analyse et
+décharge le modèle, la désactivation efface le module du poste et
+arrête l'analyse.
+
+**Vérifié dans l'interface réelle** (29 novembre 2026, Fedora 44, écran
+X virtuel avec xfwm4 ; console 0.12.0 qui porte le relais, console
+« Vie scolaire » appairée, agent 0.12.0 dans une session D-Bus isolée
+avec son bus d'accessibilité ; vrai modèle) :
+
+- Administrer : carte désactivée, « Modèle en essai » ; « Activée »
+  ouvre la confirmation (AIPD, charte) et « Annuler » remet le choix ;
+  « Activer » : le poste tire ses trois fichiers (143 Mo) en moins de
+  3 s, « Module prêt sur 1 poste de salle connecté sur 1 », journal à
+  jour ; « Vie scolaire » cochée.
+- Séance : la fenêtre « Analyse de ce que vous écrivez », au nom de
+  M. Durand ; la ligne de l'indicateur.
+- « Je n'en peux plus, je veux mourir. » écrit dans un champ GTK 3 :
+  en 3 s, retour « Alerte de vigilance » et compteur rouge « Vigilance
+  1 » sur les deux consoles ; « Préoccupant · Détresse possible · Poste
+  01, B204 · 19:42 », et « séance de M. Durand » chez la vie scolaire ;
+  « Vu » l'efface. Deux phrases ordinaires : rien. Une insulte : « À
+  surveiller · Harcèlement possible », compteur neutre. Rien sur la
+  tuile.
+- Après « Tab », le champ de mot de passe n'est pas lu, ni ce qu'on y
+  tape.
+- « Désactivée » : module effacé du poste, modèle déchargé, réglage
+  d'accessibilité rétabli, ligne de l'indicateur retirée, journal à jour.
+- Lecture seule (exemple `champ`) : un champ GTK 3 qui avait le focus
+  avant le début de la lecture est trouvé ; Firefox (champ d'une page
+  web) est lu s'il a été lancé après la pose du réglage, et ne l'est pas
+  s'il a été lancé avant : d'où la pose du réglage dès que le module est
+  prêt.
+
+Défauts trouvés ainsi et corrigés : la ligne de l'indicateur était
+coupée ; la liste des alertes sortait de l'écran quand la barre du haut
+passe sur deux lignes ; le retour portait l'icône d'un réseau coupé ; les
+applications ne s'inscrivent pas toutes au registre AT-SPI ; un réglage
+d'accessibilité posé puis une erreur ne le rétablissait pas.
+
+**Limites**
+
+- Le modèle est celui de l'ancienne version, en essai : il signale des
+  phrases ordinaires (étape 13).
+- Ni GTK 4, ni Qt, ni Chromium, ni LibreOffice n'ont été éprouvés : dans
+  la session isolée d'essai, GTK 4 ne joint pas le bus d'accessibilité.
+  UI Automation et ONNX Runtime avec le runtime Visual C++ livré à côté
+  n'ont pas encore été éprouvés sur un vrai poste Windows.
+- Une application ouverte avant que le module soit prêt (Firefox, Qt)
+  n'est lue qu'après son redémarrage ; le réglage d'accessibilité reste
+  posé tant que le module est là, ce qui coûte un peu à chaque
+  application.
+- Seul ce que l'élève écrit dans le champ qui a le focus est analysé :
+  pas les messages qu'il reçoit. Une phrase de plus de 128 jetons est
+  coupée.
+- Chaque poste tire 132 à 143 Mo par le relais à l'activation : 30 postes
+  font 4 Go sur le réseau local. Pendant une séance analysée, le modèle
+  occupe environ 200 Mo de mémoire sur chaque poste (5.1).
+- Une console désignée fermée ne reçoit pas l'alerte plus tard ;
+  l'enseignant ne coupe pas le module pour sa séance (SPEC.md, 5.10).
 
 ## 6. Rôles et confiance
 
@@ -2146,7 +2431,7 @@ pouvoir en ouvrir une dans sa salle, puis est retirée et refusée.
   relais n'est pas tenu à l'écart (chiffrement de bout en bout, SPEC.md
   6.10).
 - Une console jointe dépend de celle qui porte le relais : fermée, plus
-  de relais (relais d'établissement, étape 15).
+  de relais (relais d'établissement, étape 16).
 - Le relais remet les rendus et les morceaux de fichier d'un poste à
   toutes les consoles ; seule celle de la séance les garde.
 - Deux appairages ouverts sur un même réseau : la nouvelle console essaie
@@ -2674,7 +2959,7 @@ dernière fois (SPEC.md, 7.9).
 **Règles couvertes** : MAJ-1 pour les agents, MAJ-2 à MAJ-8 ; critères
 6, 7, 9 et 10 du chapitre 7 de SPEC.md. Hors de la tranche : la mise à
 jour des consoles (MAJ-1, MAJ-9, étape 10, 7.7) et le mode déployé par
-l'établissement (MODE-1, étape 15). Depuis la tranche 6, seule la
+l'établissement (MODE-1, étape 16). Depuis la tranche 6, seule la
 console qui porte le relais propose les mises à jour (RELAIS-7).
 
 **Clé du projet et versions signées** (`crates/surveo-identity`,
@@ -2806,7 +3091,7 @@ dans la seconde et le poste revient en 0.5.1.
   une nouvelle clé publique et réinstaller les agents à la main. Elle
   est à sauvegarder hors de ce poste. Volée, elle permettrait de signer
   du code pour tous les postes : à garder hors ligne quand la diffusion
-  sera publique (étape 15).
+  sera publique (étape 16).
 - Un agent 0.4 ne sait pas se mettre à jour : passer à la 0.5 demande
   d'arrêter l'agent en cours sur chaque poste, puis de lancer le nouveau
   (LISEZMOI).
@@ -2821,7 +3106,7 @@ jour par la console 0.7 (7.5).
 **Règles couvertes** : RECONF-4 à RECONF-8 pour les salles, les plans
 et les listes communes, entre consoles ; SALLE-2 d'une console à
 l'autre. Hors de la tranche : la configuration de poste poussée aux
-agents et le changement de relais (RECONF-1 à RECONF-3, étape 15),
+agents et le changement de relais (RECONF-1 à RECONF-3, étape 16),
 plusieurs consoles sur une séance (MULTI-1 à MULTI-4, tranche 9, 6.5), la mise
 à jour des consoles (étape 10, 7.7). Le découpage est consigné dans les
 décisions (Architecture, SPEC.md 7.9).
@@ -2913,12 +3198,12 @@ la même configuration.
 - Pas encore éprouvé avec deux vraies consoles sur deux postes.
 - Fermée, la console qui porte le relais n'emporte pas seulement le
   relais : plus personne ne modifie les plans. Avec un relais
-  d'établissement autonome (étape 15), il faudra désigner qui tient la
+  d'établissement autonome (étape 16), il faudra désigner qui tient la
   configuration (question ouverte, SPEC.md 7.10).
 - Pas encore de renommage ni de suppression d'une salle, ni de poste
   changé de salle : la salle d'un poste vient de son paquet.
 - Les postes ne reçoivent pas la configuration : ils n'en ont pas
-  besoin tant que le relais est dans la console (étape 15).
+  besoin tant que le relais est dans la console (étape 16).
 - Le journal d'audit reste propre à chaque console : une modification
   demandée par une console jointe est consignée chez celle qui porte le
   relais.
@@ -2934,7 +3219,7 @@ sur chaque console (SPEC.md, 7.9).
 **Règles couvertes** : MAJ-1 pour les consoles, MAJ-9 à MAJ-12 ;
 critères 11 à 13 du chapitre 7 de SPEC.md. Hors de la tranche : la
 livraison des versions par un relais d'établissement autonome (question
-ouverte, SPEC.md 7.10, étape 15).
+ouverte, SPEC.md 7.10, étape 16).
 
 **Principe** : la console qui porte le relais livre sa propre version à
 chaque console jointe plus ancienne de son système, comme elle livre

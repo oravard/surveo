@@ -1056,6 +1056,104 @@ fonctionne sans IA.
   conservation éventuelle relèvent du chapitre « Données et RGPD » et
   supposent une analyse d'impact (AIPD).
 
+**Ce qui est analysé**
+
+- **SENS-8** — Le module lit le texte du **champ où l'élève écrit**,
+  celui qui a le focus (zone de saisie d'une messagerie, d'un réseau
+  social, d'un document), comme le fait un lecteur d'écran : par les
+  interfaces d'accessibilité du système, UI Automation sous Windows,
+  AT-SPI sous Linux, Wayland compris. Il ne pose aucun hook clavier et ne
+  voit pas les touches frappées. Il ne lit jamais un champ de mot de
+  passe, ni les fenêtres de Surveo (la conversation avec l'enseignant,
+  que celui-ci lit déjà).
+- **SENS-9** — L'analyse porte sur des **phrases terminées** : suivies
+  d'une ponctuation finale ou d'un retour à la ligne, ou dernière phrase
+  d'un champ qui se vide (message envoyé), qui perd le focus, ou qui
+  reste quelques secondes sans changer. Chaque phrase est analysée une
+  fois, puis oubliée ; rien n'est écrit sur le disque.
+- **SENS-10** — Une alerte porte un **motif** et un **niveau**, jamais
+  le texte :
+  - motifs : « Propos insultants ou violents », « Harcèlement
+    possible », « Détresse possible » ;
+  - niveaux : **À surveiller**, pour une phrase repérée ;
+    **Préoccupant**, pour une phrase de détresse, ou pour trois phrases
+    repérées en dix minutes sur le même poste.
+
+  Une phrase n'est repérée que si le modèle en est assez sûr ; le doute
+  ne donne rien. Le même motif au même niveau n'est pas répété avant dix
+  minutes ; un niveau qui monte est signalé aussitôt.
+- **SENS-11** — L'analyse n'a lieu que dans une séance, hors examen
+  (IA-4), sur un poste de salle (IA-6), et quand le module est prêt sur
+  le poste. Le modèle n'est chargé en mémoire que pendant ces séances.
+
+**Activation et installation**
+
+- **SENS-12** — Le rôle établissement active le module dans
+  Administrer, carte « Détection de harcèlement et de détresse »,
+  désactivée par défaut. L'activation demande une confirmation :
+
+  > Activer la détection de harcèlement et de détresse ?
+  >
+  > Les postes analyseront ce que les élèves écrivent pendant les
+  > séances. Ce traitement suppose une analyse d'impact (AIPD) et
+  > l'information des élèves, par exemple dans la charte informatique.
+
+  L'activation, la désactivation et le choix des destinataires entrent
+  au journal d'audit (AUDIT-1). Le réglage fait partie de la
+  configuration de l'établissement (RECONF-6). L'enseignant ne le coupe
+  pas pour sa séance : c'est la décision de l'établissement.
+- **SENS-13** — Le module (modèle et moteur d'analyse, environ 130 Mo)
+  est livré avec la console et signé par le projet Surveo, comme les
+  mises à jour (MAJ-2). Une fois le module activé, chaque poste le
+  télécharge par le relais, en arrière-plan, et vérifie la signature :
+  un relais ne peut pas lui faire analyser avec un autre modèle. La carte
+  dit combien de postes ont le module prêt. Désactivé, le module est
+  effacé des postes (SENS-2).
+
+**Destinataires et affichage**
+
+- **SENS-14** — Destinataires (SENS-5) : toujours la console
+  responsable de la séance ; en plus, les consoles de l'établissement
+  que le rôle établissement coche dans la carte (vie scolaire,
+  infirmerie). Une console désignée reçoit l'alerte, même hors de
+  toute séance, tant qu'elle est ouverte ; fermée, elle ne la reçoit pas
+  plus tard (SENSC-1). Les autres consoles, jointes à la séance ou non,
+  ne la reçoivent pas.
+- **SENS-15** — L'alerte est **discrète** : ni sur la tuile ni dans un
+  bandeau, que la classe pourrait voir. Un retour sans détail l'annonce
+  (« Alerte de vigilance »), et un compteur « Vigilance » paraît dans la
+  barre du haut ; il ouvre la liste des alertes :
+
+  > Préoccupant · Détresse possible · Poste 07, B204 · 14:05
+
+  Une console désignée y lit aussi la séance (« séance de M. Durand »).
+  Sous la liste :
+
+  > Une alerte est une indication à vérifier avec tact, pas une preuve.
+  > Rien de ce que l'élève a écrit n'est transmis.
+
+  « Vu » retire une alerte ; les alertes restantes sont oubliées à la
+  fermeture de la console (SENSC-1). En mode projection (9.6), ni le
+  compteur ni la liste ne s'affichent.
+
+**Information de l'élève (SENS-4)**
+
+- **SENS-16** — Tant que l'analyse a lieu, l'indicateur de séance le
+  dit :
+
+  > Ce que vous écrivez est analysé sur ce poste, sans être transmis ni
+  > gardé.
+
+  À l'entrée dans chaque séance où l'analyse a lieu, une fenêtre
+  l'explique, et se ferme par « J'ai compris » :
+
+  > Pendant cette séance, Surveo analyse sur ce poste ce que vous
+  > écrivez, pour repérer des propos de harcèlement ou de détresse.
+  > Votre texte n'est ni transmis ni gardé : seule une alerte, sans
+  > votre texte, peut parvenir à {enseignant} ou à un adulte de
+  > l'établissement. La charte informatique de l'établissement en dit
+  > plus.
+
 ### 5.5 IA générative
 
 - **GEN-1** — L'IA générative sert à : proposer un modèle de TP à partir
@@ -1127,6 +1225,17 @@ fonctionne sans IA.
     sur les postes, leurs pastilles disparaissent, et l'indicateur de
     séance ne l'annonce plus.
 11. En mode examen, aucune pastille « Jeu ? » ne paraît.
+12. Une fois le module de harcèlement et de détresse activé, chaque
+    poste télécharge le module et en vérifie la signature ; un module
+    qui n'est pas signé par le projet Surveo est refusé.
+13. Une phrase de détresse écrite dans un champ de saisie (navigateur,
+    éditeur de texte) fait paraître, en moins de 10 secondes, « Alerte de
+    vigilance » et « Préoccupant · Détresse possible » sur la console
+    responsable et sur les consoles désignées, et nulle part ailleurs ;
+    le texte ne quitte pas le poste.
+14. Un champ de mot de passe n'est jamais lu.
+15. Désactivé par l'établissement, le module cesse d'analyser, il est
+    effacé des postes, et l'indicateur de séance ne l'annonce plus.
 
 ### 5.9 Décisions
 
@@ -1175,19 +1284,52 @@ fonctionne sans IA.
 - L'établissement désactive le repérage pour tous ; l'enseignant le
   coupe pour sa séance.
 
+29 novembre 2026, au début de l'étape 12 (IMPL.md, 5.3), choix de
+l'utilisateur :
+
+- Le texte saisi est lu par les interfaces d'accessibilité du système,
+  dans le champ qui a le focus, comme un lecteur d'écran : ni hook
+  clavier ni motif d'enregistreur de frappe ; les champs de mot de passe
+  sont exclus (SENS-8). Cela répond à la première question ouverte
+  ci-dessous.
+- Le module (modèle et moteur d'analyse des deux systèmes) est livré
+  dans l'archive de la console, prêt à activer, plutôt que dans un
+  paquet à importer (SENS-13).
+- Deux niveaux, « À surveiller » et « Préoccupant », et trois motifs ;
+  une alerte discrète, sans le texte, oubliée après la séance (SENS-10,
+  SENS-15).
+- Destinataires : la console responsable de la séance, et les consoles
+  désignées par l'établissement, qui reçoivent l'alerte tant qu'elles
+  sont ouvertes, même hors séance (SENS-14).
+- Mesuré en cours d'étape (IMPL.md, 5.3) : le modèle de l'ancienne
+  version alerte sur 5 phrases ordinaires de classe sur 16 (« J'ai
+  oublié mon mot de passe de l'ENT. » : détresse), car son corpus n'a
+  aucune phrase scolaire neutre. L'étape livre la mécanique avec ce
+  modèle, présenté **en essai** dans Administrer :
+
+  > Modèle en essai : il signale encore souvent des phrases ordinaires.
+
+  Une étape suivante le réentraîne avec des phrases scolaires neutres et
+  un jeu d'essai indépendant ; le nouveau modèle arrive aux postes comme
+  une nouvelle version du module (SENS-13).
+
 ### 5.10 Questions ouvertes
 
 - Un antivirus peut signaler un agent qui lit le clavier : vérifié tôt
   (prototype `antivirus`, IMPL.md 7.3). Microsoft Defender ne bloque
   aucun comportement de l'agent, et le classifieur fait de l'inférence
-  sur du texte sans installer de hook clavier. La question se déplace
-  donc vers *la façon dont l'agent final captera le texte* (éviter les
-  motifs d'enregistreur de frappe) et vers les antivirus tiers, qui
-  bloquent surtout par manque de réputation du binaire (réponse :
-  signature et réputation, INST-7). Le fait que rien ne soit exfiltré
-  (analyse sur le poste, SENS-3) facilite l'acceptation.
-- Niveaux d'alerte de détresse : combien, et quel libellé pour éviter
-  les faux positifs anxiogènes ?
+  sur du texte sans installer de hook clavier. La capture du texte est
+  tranchée (SENS-8 : accessibilité, sans hook clavier) ; reste à
+  éprouver les antivirus tiers, qui bloquent surtout par manque de
+  réputation du binaire (réponse : signature et réputation, INST-7). Le
+  fait que rien ne soit exfiltré (analyse sur le poste, SENS-3) facilite
+  l'acceptation.
+- Les seuils des niveaux (SENS-10) se règlent sur des phrases du
+  corpus d'entraînement ; ils restent à éprouver sur de vrais textes
+  d'élèves, pour éviter les faux positifs anxiogènes. Le modèle doit
+  d'abord apprendre ce qu'est une phrase ordinaire de classe (5.9).
+- Faut-il laisser l'enseignant couper le module pour sa séance, comme le
+  repérage des jeux (SENS-12) ?
 - Les classifieurs publiés avec l'agent (open source) sont extractibles :
   conséquence assumée, la valeur passant aux mises à jour des modèles et
   au service (voir VISION.md).

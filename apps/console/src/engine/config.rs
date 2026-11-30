@@ -1,6 +1,7 @@
 //! Configuration de l'établissement (SPEC.md, RECONF-6 à RECONF-8 ;
-//! IMPL.md, 7.6) : les salles, leurs plans, les listes communes et le
-//! repérage des jeux (CLASS-9).
+//! IMPL.md, 7.6) : les salles, leurs plans, les listes communes, le
+//! repérage des jeux (CLASS-9) et la détection de harcèlement et de détresse
+//! (SENS-12).
 //!
 //! La console qui porte le relais la tient : elle seule la modifie, la
 //! signe avec la clé d'établissement sous un numéro qui croît, et la
@@ -25,6 +26,10 @@ pub(super) struct Configuration {
     /// il est actif par défaut.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub games_off: bool,
+    /// Détection de harcèlement et de détresse, désactivée par défaut
+    /// (SENS-2) : activée, avec ses consoles désignées (SENS-14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vigil: Option<super::vigil::VigilConfig>,
 }
 
 impl Configuration {
@@ -46,7 +51,16 @@ fn room_mut<'a>(rooms: &'a mut [Room], id: &str) -> Result<&'a mut Room> {
 
 /// Applique une modification ; rend ce qu'en retient le journal d'audit
 /// (RECONF-5) : action et objet. Placer un poste n'y entre pas.
-fn apply(rooms: &mut Vec<Room>, common: &mut Lists, games_off: &mut bool, edit: &ConfigEdit) -> Result<Option<(String, String)>> {
+/// Ce que la configuration contient, que les modifications changent.
+struct Parts<'a> {
+    rooms: &'a mut Vec<Room>,
+    common: &'a mut Lists,
+    games_off: &'a mut bool,
+    vigil: &'a mut Option<super::vigil::VigilConfig>,
+}
+
+fn apply(p: Parts, edit: &ConfigEdit, names: &dyn Fn(&str) -> String) -> Result<Option<(String, String)>> {
+    let Parts { rooms, common, games_off, vigil } = p;
     Ok(match edit {
         ConfigEdit::CreateRoom { room, name, cols, rows } => {
             let name = name.trim();
@@ -122,6 +136,7 @@ fn apply(rooms: &mut Vec<Room>, common: &mut Lists, games_off: &mut bool, edit: 
             *games_off = !on;
             Some((if *on { "Repérage des jeux activé" } else { "Repérage des jeux désactivé" }.into(), "Tout l'établissement".into()))
         }
+        ConfigEdit::SetVigil { on, recipients } => Some(super::vigil::apply_vigil(vigil, *on, recipients, names)?),
     })
 }
 
@@ -134,6 +149,7 @@ fn refused_text(edit: &ConfigEdit) -> String {
         ConfigEdit::SaveSiteList { name, .. } | ConfigEdit::SaveAppList { name, .. } => format!("La liste commune « {name} » n'a pas été enregistrée"),
         ConfigEdit::DeleteSiteList { name } | ConfigEdit::DeleteAppList { name } => format!("La liste commune « {name} » n'a pas été supprimée"),
         ConfigEdit::SetGames { .. } => "Le repérage des jeux n'a pas été modifié".into(),
+        ConfigEdit::SetVigil { .. } => "La détection de harcèlement et de détresse n'a pas été modifiée".into(),
     }
 }
 
@@ -160,7 +176,7 @@ impl Engine {
             log::error!("configuration impossible à signer : la console ne détient pas la clé d'établissement");
             return;
         };
-        let body = Configuration { rooms: self.rooms.clone(), common: self.common.clone(), games_off: self.games_off };
+        let body = Configuration { rooms: self.rooms.clone(), common: self.common.clone(), games_off: self.games_off, vigil: self.vigil.clone() };
         let body = serde_json::to_string(&body).expect("sérialisation de la configuration");
         let c = etab.sign_config(self.config.as_ref().map_or(1, |c| c.serial + 1), body);
         if let Err(e) = self.store.save_config(&c) {
@@ -204,6 +220,7 @@ impl Engine {
         self.common = body.common;
         let games_changed = self.games_off != body.games_off;
         self.games_off = body.games_off;
+        self.vigil = body.vigil;
         self.config = Some(c);
         if games_changed {
             self.games_changed(now_ms());
@@ -229,8 +246,9 @@ impl Engine {
             let who = self.profile.as_ref().map(|p| p.teacher.clone()).unwrap_or_default();
             return self.apply_edit(&edit, &who, now_ms());
         }
-        let (mut rooms, mut common, mut games_off) = (self.rooms.clone(), self.common.clone(), self.games_off);
-        apply(&mut rooms, &mut common, &mut games_off, &edit)?;
+        let (mut rooms, mut common, mut games_off, mut vigil) = (self.rooms.clone(), self.common.clone(), self.games_off, self.vigil.clone());
+        let names = self.console_names();
+        apply(Parts { rooms: &mut rooms, common: &mut common, games_off: &mut games_off, vigil: &mut vigil }, &edit, &|m| names(m))?;
         ensure!(self.link.is_some(), "Cette console n'est pas reliée au relais de l'établissement.");
         let id = self.next_id;
         self.next_id += 1;
@@ -240,11 +258,17 @@ impl Engine {
     }
 
     fn apply_edit(&mut self, edit: &ConfigEdit, who: &str, now: u64) -> Result<()> {
-        let games_off = self.games_off;
-        let audit = apply(&mut self.rooms, &mut self.common, &mut self.games_off, edit)?;
+        let (games_off, vigil) = (self.games_off, self.vigil.clone());
+        let names = self.console_names();
+        let parts = Parts { rooms: &mut self.rooms, common: &mut self.common, games_off: &mut self.games_off, vigil: &mut self.vigil };
+        let audit = apply(parts, edit, &|m| names(m))?;
         self.config_changed();
         if games_off != self.games_off {
             self.games_changed(now);
+        }
+        // Les postes connectés apprennent le nouveau réglage (SENS-12).
+        if vigil != self.vigil {
+            self.send_vigil(None);
         }
         if let Some((action, target)) = audit {
             self.audit_by(who, &action, &target, now);
@@ -293,6 +317,12 @@ impl Engine {
 
     pub fn delete_common_app_list(&mut self, name: &str) -> Result<()> {
         self.edit(ConfigEdit::DeleteAppList { name: name.into() })
+    }
+
+    /// Noms des consoles connues, pour le journal.
+    fn console_names(&self) -> impl Fn(&str) -> String {
+        let known: Vec<(MemberId, String)> = self.consoles.iter().map(|c| (c.member.clone(), c.name.clone())).chain(self.paired.iter().map(|c| (c.member.clone(), c.name.clone()))).collect();
+        move |m: &str| known.iter().find(|(k, _)| k == m).map_or_else(|| m.to_string(), |(_, n)| n.clone())
     }
 
     /// Repérage des jeux pour tout l'établissement (CLASS-9) : rôle

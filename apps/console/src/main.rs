@@ -3,13 +3,15 @@
 //! Une console appairée se joint au relais de l'établissement au lieu
 //! d'activer le sien (RELAIS-7).
 //!
-//! Usage : surveo-console [--dossier DOSSIER] [--mises-a-jour DOSSIER]
+//! Usage : surveo-console [--dossier DOSSIER] [--mises-a-jour DOSSIER] [--module DOSSIER]
 //!
 //! Les rendus sont rangés dans Documents/Surveo/Rendus, ou dans
 //! DOSSIER/rendus avec `--dossier` (RENDU-6). Les agents et les consoles
 //! que la console livre aux postes et aux consoles jointes (MAJ-1, MAJ-9)
 //! sont dans le dossier `mises-a-jour` à côté d'elle, ou dans celui que
-//! désigne `--mises-a-jour`.
+//! désigne `--mises-a-jour`. Le module de détection de harcèlement et de
+//! détresse (SENS-13) est dans `module-vigilance` à côté d'elle, ou dans
+//! celui que désigne `--module`.
 //!
 //! Une console jointe se met à jour elle-même (MAJ-11) : l'exécutable est
 //! remplacé et relancé avec les mêmes options, plus `--apres-mise-a-jour`
@@ -28,7 +30,7 @@ use base64::Engine as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use surveo_console::engine::{load_packages, Engine, CONSOLE_VERSION};
+use surveo_console::engine::{load_module, load_packages, Engine, CONSOLE_VERSION};
 use surveo_console::remote;
 use surveo_console::library::{Attachment, Model, PollModel};
 use surveo_console::store::{Pos, Store, Zone};
@@ -265,6 +267,22 @@ fn set_session_games(app: tauri::AppHandle, on: bool) -> Res<()> {
 #[tauri::command]
 fn set_etab_games(app: tauri::AppHandle, on: bool) -> Res<()> {
     act(&app, |e, _| e.set_etab_games(on))
+}
+
+/// Détection de harcèlement et de détresse, et consoles désignées
+/// (SENS-12, SENS-14) : rôle établissement.
+#[tauri::command]
+fn set_etab_vigil(app: tauri::AppHandle, on: bool, recipients: Vec<MemberId>) -> Res<()> {
+    act(&app, |e, _| e.set_etab_vigil(on, &recipients))
+}
+
+/// « Vu » : l'alerte est oubliée (SENS-15).
+#[tauri::command]
+fn dismiss_vigil_alert(app: tauri::AppHandle, id: String) -> Res<()> {
+    act(&app, |e, _| {
+        e.dismiss_vigil_alert(&id);
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -808,6 +826,12 @@ fn main() {
         log::info!("{} version(s) livrée(s) avec la console ({})", packages.len(), dir.display());
         engine.set_packages(packages, problems);
     }
+    // Module de détection de harcèlement et de détresse, que la console qui
+    // porte le relais livre aux postes (SENS-13).
+    let module = arg("--module").map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("module-vigilance"))));
+    if let Some(dir) = module.filter(|_| hosts || !set_up) {
+        engine.set_vigil_module(load_module(&dir, &surveo_identity::release::project_key()));
+    }
     if set_up && !hosts {
         engine.enable_self_update(surveo_identity::release::project_key());
         if let Some(ready) = engine.ready_at_start() {
@@ -895,6 +919,8 @@ fn main() {
             set_screens,
             set_session_games,
             set_etab_games,
+            set_etab_vigil,
+            dismiss_vigil_alert,
             identify,
             set_pause,
             set_web,

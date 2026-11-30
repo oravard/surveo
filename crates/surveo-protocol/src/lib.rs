@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 /// version plus ancienne, à partir de [`MIN_UPDATABLE_PROTOCOL`], est
 /// accepté pour sa seule mise à jour ; tout autre écart est refusé avec un
 /// motif explicite.
-pub const PROTOCOL_VERSION: u16 = 11;
+pub const PROTOCOL_VERSION: u16 = 12;
 
 /// Plus ancienne version du protocole qu'une console sait mettre à jour :
 /// la première dont l'agent sait recevoir une mise à jour.
@@ -482,6 +482,31 @@ pub enum ShareState {
     Unavailable { reason: String },
 }
 
+/// Module de détection de harcèlement et de détresse proposé à un poste
+/// (SPEC.md, SENS-13) : sa description, signée par le projet Surveo
+/// (`surveo_identity::release::Module`), et les fichiers à tirer pour le
+/// système du poste. Le poste vérifie la signature avant de rien tirer.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ModuleOffer {
+    pub manifest: String,
+    pub sig: String,
+    pub files: Vec<FileOffer>,
+}
+
+/// Réglage du module de détection de harcèlement et de détresse (SPEC.md,
+/// SENS-12 à SENS-14), décidé par l'établissement.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct VigilSetting {
+    /// Module à installer ; aucun : le module est désactivé, et le poste
+    /// l'efface (SENS-2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<ModuleOffer>,
+    /// Consoles désignées, qui reçoivent les alertes en plus de la console
+    /// responsable de la séance (SENS-14).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recipients: Vec<MemberId>,
+}
+
 /// Demande d'une console à des postes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -550,6 +575,10 @@ pub enum Command {
     /// dans aucune séance. Seule commande remise à un poste d'une version
     /// plus ancienne. Forme figée (voir l'en-tête).
     Update { update: UpdateOffer },
+    /// Module de détection de harcèlement et de détresse (SENS-12, SENS-13),
+    /// envoyé par la console qui porte le relais à chaque connexion du poste
+    /// et à chaque changement du réglage.
+    Vigil { vigil: VigilSetting },
 }
 
 impl Command {
@@ -559,6 +588,8 @@ impl Command {
     pub fn rights(&self) -> &'static [Right] {
         match self {
             Command::Update { .. } => &[Right::Technician],
+            // Seul l'établissement active le module (SENS-2).
+            Command::Vigil { .. } => &[Right::Establishment],
             Command::Focus { .. } | Command::Identify { .. } => &[Right::Teacher, Right::Technician],
             _ => &[Right::Teacher],
         }
@@ -621,6 +652,9 @@ pub enum ConfigEdit {
     DeleteAppList { name: String },
     /// Repérage des jeux pour tout l'établissement (SPEC.md, CLASS-9).
     SetGames { on: bool },
+    /// Module de détection de harcèlement et de détresse, et consoles
+    /// désignées qui reçoivent les alertes (SENS-12, SENS-14).
+    SetVigil { on: bool, recipients: Vec<MemberId> },
 }
 
 impl ConfigEdit {
@@ -886,6 +920,60 @@ pub struct GameHint {
     pub app: Option<String>,
 }
 
+/// Où en est le module de détection de harcèlement et de détresse sur un
+/// poste (SENS-13).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum VigilState {
+    Downloading {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        received: u64,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        size: u64,
+    },
+    /// Prêt : l'analyse a lieu pendant les séances (SENS-11).
+    Ready,
+    /// Arrivé abîmé, refusé, ou impossible à charger.
+    Failed { reason: String },
+}
+
+/// Niveau d'une alerte (SPEC.md, SENS-10).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum AlertLevel {
+    /// À surveiller : une phrase repérée.
+    Watch,
+    /// Préoccupant : une phrase de détresse, ou trois phrases repérées en
+    /// dix minutes.
+    Concerning,
+}
+
+/// Motif d'une alerte (SENS-10).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum AlertMotive {
+    /// Propos insultants ou violents.
+    Insult,
+    /// Harcèlement possible.
+    Harassment,
+    /// Détresse possible.
+    Distress,
+}
+
+/// Alerte du module de détection de harcèlement et de détresse (SENS-3,
+/// SENS-10) : un niveau et un motif, jamais le texte.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct VigilAlert {
+    pub session: SessionId,
+    /// Enseignant de la séance, que lit une console désignée (SENS-15).
+    pub teacher: String,
+    pub level: AlertLevel,
+    pub motive: AlertMotive,
+}
+
 /// Agent → relais → consoles.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -918,6 +1006,9 @@ pub enum AgentMsg {
         /// Jeu repéré sur le poste (CLASS-5).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         game: Option<GameHint>,
+        /// Module de détection de harcèlement et de détresse (SENS-13).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vigil: Option<VigilState>,
     },
     /// Applications ouvertes, en réponse à [`Command::ListApps`] `id`.
     Apps { id: u64, apps: Vec<OpenApp> },
@@ -934,6 +1025,10 @@ pub enum AgentMsg {
     Say { session: SessionId, id: String, text: String },
     /// Où en est la mise à jour `version` du poste (MAJ-4). Forme figée.
     Updating { version: String, state: UpdateState },
+    /// Alerte du module de détection de harcèlement et de détresse : le
+    /// relais ne la remet qu'aux consoles `to`, la console responsable de la
+    /// séance et les consoles désignées (SENS-14).
+    Alert { to: Vec<MemberId>, alert: VigilAlert },
 }
 
 /// Relais → console.
@@ -1170,7 +1265,7 @@ mod tests {
         assert_eq!(all, r#""all""#);
         // Un poste de la tranche 1 n'envoie pas l'état du filtrage.
         let old: AgentMsg = serde_json::from_str(r#"{"t":"status","session":null,"screen":{"t":"off"}}"#).unwrap();
-        assert_eq!(old, AgentMsg::Status { session: None, screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game: None });
+        assert_eq!(old, AgentMsg::Status { session: None, screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game: None, vigil: None });
         let none = serde_json::to_string(&Restrictions::default()).unwrap();
         assert_eq!(none, "{}");
     }
@@ -1235,6 +1330,22 @@ mod tests {
     fn cmd_rights(m: &ToAgent) -> &'static [Right] {
         let ToAgent::Command { cmd, .. } = m;
         cmd.rights()
+    }
+
+    #[test]
+    fn vigil_messages() {
+        let alert = AgentMsg::Alert {
+            to: vec!["console-1".into()],
+            alert: VigilAlert { session: "s".into(), teacher: "M. Durand".into(), level: AlertLevel::Concerning, motive: AlertMotive::Distress },
+        };
+        assert_eq!(
+            serde_json::to_string(&alert).unwrap(),
+            r#"{"t":"alert","to":["console-1"],"alert":{"session":"s","teacher":"M. Durand","level":"concerning","motive":"distress"}}"#
+        );
+        assert!(AlertLevel::Concerning > AlertLevel::Watch);
+        let off = Command::Vigil { vigil: VigilSetting::default() };
+        assert_eq!(serde_json::to_string(&off).unwrap(), r#"{"t":"vigil","vigil":{}}"#);
+        assert_eq!(off.rights(), &[Right::Establishment]);
     }
 
     #[test]

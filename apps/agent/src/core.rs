@@ -12,7 +12,9 @@
 //!
 //! Le poste n'exécute une commande que si la console émettrice détient le
 //! rôle qu'elle demande (CONF-3) ; une mise à jour s'installe hors séance
-//! ([`crate::update`], MAJ-4).
+//! ([`crate::update`], MAJ-4). Le module de détection de harcèlement et de
+//! détresse, quand l'établissement l'active, analyse pendant les séances
+//! ([`crate::vigil`]).
 
 use crate::comm::{Comm, CommView};
 use crate::games::{GameWatch, Observed};
@@ -20,6 +22,7 @@ use crate::peda::{PanelView, Peda};
 use crate::restrict::{Restrictor, RestrictionsView};
 use crate::setup;
 use crate::update::{Ready, Updater};
+use crate::vigil::{self, Vigil};
 use anyhow::{anyhow, Result};
 use futures_util::{SinkExt, StreamExt};
 use std::collections::BTreeMap;
@@ -44,6 +47,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(10);
 /// Période des vérifications des restrictions : fin du mode examen,
 /// applications interdites, réglage du proxy.
 const CHECK_PERIOD: Duration = Duration::from_secs(2);
+/// Note, sous Linux, le réglage d'accessibilité posé pendant l'analyse des
+/// textes, à rétablir après un arrêt brutal (SENS-8).
+pub const A11Y_MARKER: &str = "accessibilite-a-retablir";
 
 /// Ce que l'indicateur de séance affiche (REJ-4).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -81,6 +87,9 @@ pub trait Ui: Send + Sync + 'static {
     fn comm(&self, _v: &CommView) {}
     /// Image de la diffusion reçue (DIFF-2).
     fn cast_frame(&self, _jpeg: &[u8]) {}
+    /// Informer l'élève que l'analyse des textes commence, dans la séance
+    /// de cet enseignant, ou fermer l'information (`None`) (SENS-16).
+    fn vigil_notice(&self, _teacher: Option<&str>) {}
 }
 
 /// Installe le programme vérifié d'une mise à jour et relance l'agent ;
@@ -104,6 +113,12 @@ pub struct AgentSetup {
     /// Clé qui signe les mises à jour : celle du projet Surveo (MAJ-2).
     pub update_key: VerifyingKey,
     pub installer: Installer,
+    /// Classifieur et lecture du texte pour l'analyse (SENS-8) : par
+    /// défaut, ONNX Runtime et l'accessibilité du système (essais : autre
+    /// chose).
+    pub vigil_engine: Option<vigil::Engine>,
+    /// Rythme de lecture du champ où l'élève écrit.
+    pub vigil_period: Duration,
 }
 
 impl AgentSetup {
@@ -128,6 +143,8 @@ impl AgentSetup {
             files_dir,
             update_key: surveo_identity::release::project_key(),
             installer: Arc::new(|p: &Path| setup::install_update(p)),
+            vigil_engine: None,
+            vigil_period: vigil::READ_PERIOD,
         }
     }
 }
@@ -260,6 +277,8 @@ struct Agent {
     peda: Arc<Mutex<Peda>>,
     comm: Arc<Mutex<Comm>>,
     updater: Arc<Mutex<Updater>>,
+    /// Module de détection de harcèlement et de détresse (SENS-12).
+    vigil: Arc<Mutex<Vigil>>,
     /// Messages du TP, des rendus, du sondage, de la conversation et de la
     /// mise à jour à envoyer.
     peda_rx: mpsc::UnboundedReceiver<AgentMsg>,
@@ -295,18 +314,30 @@ pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Futu
     let peda = Arc::new(Mutex::new(peda));
     let restrictor = Arc::new(Mutex::new(Restrictor::new(ui.clone(), setup.dir.clone(), setup.proxy.clone())));
     let games = Arc::new(Mutex::new(GameWatch::default()));
-    let updater = Updater::new(&setup.dir, setup.update_key, surveo_identity::release::Product::Agent, &setup.info.version, &setup.info.platform, peda_tx);
+    let updater = Updater::new(&setup.dir, setup.update_key, surveo_identity::release::Product::Agent, &setup.info.version, &setup.info.platform, peda_tx.clone());
     let updater = Arc::new(Mutex::new(updater));
+    // Le fil d'analyse pose le réglage d'accessibilité tant que le module est
+    // prêt, et rétablit celui d'un arrêt brutal (SENS-8). Les essais, avec
+    // leur propre lecture du texte, n'y touchent pas.
+    let marker = setup.dir.join(A11Y_MARKER);
+    let vigil = Vigil::new(setup.dir.join("vigilance"), setup.update_key, &setup.info.platform, setup.info.kind, peda_tx.clone(), changes_tx.clone());
+    let vigil = Arc::new(Mutex::new(vigil));
+    let (engine, a11y) = match setup.vigil_engine.clone() {
+        Some(e) => (e, None),
+        None => (vigil::system_engine(marker.clone()), Some(marker)),
+    };
+    vigil::spawn(vigil.clone(), restrictor.clone(), ui.clone(), peda_tx, engine, setup.vigil_period, a11y);
     let student = Student { peda: peda.clone(), comm: comm.clone() };
     let run = async move {
         let (frames_tx, frames_rx) = mpsc::channel(2);
         {
-            let (r, p, u, g) = (restrictor.clone(), peda.clone(), updater.clone(), games.clone());
+            let (r, p, u, g, v) = (restrictor.clone(), peda.clone(), updater.clone(), games.clone(), vigil.clone());
             tokio::spawn(async move {
                 let mut every = tokio::time::interval(CHECK_PERIOD);
                 loop {
                     every.tick().await;
                     u.lock().unwrap().tick(now_ms());
+                    v.lock().unwrap().tick(now_ms());
                     let restricted = r.lock().unwrap().tick();
                     let taught = p.lock().unwrap().tick(now_ms());
                     // Le repérage des jeux observe la session hors de tout
@@ -341,6 +372,7 @@ pub fn prepare(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<(Student, impl Futu
             peda,
             comm,
             updater,
+            vigil,
             peda_rx,
             changes_rx,
         };
@@ -359,7 +391,7 @@ pub async fn run(setup: AgentSetup, ui: Arc<dyn Ui>) -> Result<()> {
     prepare(setup, ui)?.1.await
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
@@ -462,6 +494,7 @@ impl Agent {
             send(&mut sink, &m).await?;
         }
         self.updater.lock().unwrap().set_connected(now_ms());
+        self.vigil.lock().unwrap().set_connected(now_ms());
         loop {
             // Hors séance, une version prête s'installe ; la console
             // l'apprend avant que le poste ne redémarre (MAJ-4).
@@ -491,7 +524,9 @@ impl Agent {
                                 // distribué (DISTRIB-4).
                                 Some((BinKind::Chunk, payload)) => {
                                     if let Some((file, offset, data)) = decode_chunk(payload) {
-                                        if !self.updater.lock().unwrap().chunk(file, offset, data, now_ms()) {
+                                        if !self.updater.lock().unwrap().chunk(file, offset, data, now_ms())
+                                            && !self.vigil.lock().unwrap().chunk(file, offset, data, now_ms())
+                                        {
                                             self.peda.lock().unwrap().chunk(file, offset, data, now_ms());
                                         }
                                     }
@@ -569,6 +604,7 @@ impl Agent {
         // Une indication de jeu tombe dès que le repérage cesse : fin de la
         // séance, examen, réglage (CLASS-9, CLASS-10).
         let game = if games && self.session.is_some() { self.games.lock().unwrap().hint() } else { None };
+        let vigil = self.vigil.lock().unwrap().state();
         let p = self.peda.lock().unwrap();
         AgentMsg::Status {
             session: self.session.as_ref().map(|s| s.info.id.clone()),
@@ -579,6 +615,7 @@ impl Agent {
             help,
             share,
             game,
+            vigil,
         }
     }
 
@@ -598,6 +635,11 @@ impl Agent {
         }
         if let Command::Focus { session, focus } = cmd {
             return Reply::Msg(self.focus(from, id, &session, focus));
+        }
+        // Les alertes vont à la console responsable de la séance, celle qui
+        // y relie le poste (SENS-14).
+        if let Command::Session { session } = &cmd {
+            self.vigil.lock().unwrap().begin(&session.id, &session.teacher, from);
         }
         let (ok, detail) = match cmd {
             Command::ListApps => return Reply::Msg(AgentMsg::Apps { id, apps: self.restrictor.lock().unwrap().list_apps() }),
@@ -697,6 +739,10 @@ impl Agent {
                 Ok(()) => (true, None),
                 Err(e) => (false, Some(e)),
             },
+            Command::Vigil { vigil } => match self.vigil.lock().unwrap().set(vigil, now_ms()) {
+                Ok(()) => (true, None),
+                Err(e) => (false, Some(e)),
+            },
             // Un rendu reçu après la séance est accusé quand même (RENDU-3).
             Command::Receipt { rendu, error } => {
                 self.peda.lock().unwrap().receipt(&rendu, error, now_ms());
@@ -787,6 +833,7 @@ impl Agent {
         self.restrictor.lock().unwrap().clear();
         self.peda.lock().unwrap().end(now_ms());
         self.comm.lock().unwrap().end();
+        self.vigil.lock().unwrap().end();
         if let Some(s) = self.session.take() {
             log::info!("séance {} quittée : poste dans son état d'origine", s.info.id);
         }

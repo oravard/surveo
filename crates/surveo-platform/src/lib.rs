@@ -2,7 +2,8 @@
 //! plateforme ») : capture d'écran ([`capture`]), démarrage de session
 //! ([`autostart`]), proxy de l'utilisateur ([`proxy`]), applications de la
 //! session ([`apps`]) et fenêtre au premier plan ([`foreground`]), fichiers
-//! de l'utilisateur ([`files`]), dossiers et description du poste.
+//! de l'utilisateur ([`files`]), texte du champ où l'utilisateur écrit
+//! ([`typing`]), dossiers et description du poste.
 //!
 //! Tout fonctionne sans droits d'administration (SPEC.md, INST-6).
 
@@ -12,6 +13,7 @@ pub mod capture;
 pub mod files;
 pub mod foreground;
 pub mod proxy;
+pub mod typing;
 mod thumb;
 
 use std::path::PathBuf;

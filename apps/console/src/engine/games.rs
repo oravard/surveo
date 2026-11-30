@@ -54,7 +54,7 @@ mod tests {
     }
 
     fn status(e: &mut Engine, member: &str, session: Option<&str>, game: Option<GameHint>) {
-        let msg = AgentMsg::Status { session: session.map(Into::into), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game };
+        let msg = AgentMsg::Status { session: session.map(Into::into), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game, vigil: None };
         e.handle(ToConsole::FromAgent { from: member.into(), msg }, T0);
     }
 

@@ -33,6 +33,9 @@
 //! messages d'une console à une autre, ou à toutes les autres, sans les
 //! lire, avec le nom et les rôles de l'émettrice.
 //!
+//! Alertes du module de harcèlement et de détresse (IMPL.md, 5.3) : il ne
+//! les remet qu'aux consoles qu'elles nomment, et non à toutes.
+//!
 //! Mise à jour des consoles (IMPL.md, 7.7) : il remet la version et ses
 //! morceaux de la console qui l'embarque à une console jointe, et les
 //! demandes de celle-ci à la première. Une console jointe d'une version
@@ -394,6 +397,15 @@ impl Inner {
             match (role, msg) {
                 (Role::Agent, WsMessage::Binary(b)) => self.from_agent_binary(&member, &b),
                 (Role::Agent, WsMessage::Text(t)) => match serde_json::from_str::<AgentMsg>(t.as_str()) {
+                    // Une alerte ne va qu'aux consoles qu'elle nomme : la
+                    // responsable de la séance et les consoles désignées
+                    // (SPEC.md, SENS-14).
+                    Ok(AgentMsg::Alert { to, alert }) => {
+                        let msg = ToConsole::FromAgent { from: member.clone(), msg: AgentMsg::Alert { to: to.clone(), alert } };
+                        for c in &to {
+                            self.to_console(c, &msg);
+                        }
+                    }
                     Ok(m) => {
                         let msg = ToConsole::FromAgent { from: member.clone(), msg: m };
                         if matches!(msg, ToConsole::FromAgent { msg: AgentMsg::Status { .. }, .. }) {

@@ -5,7 +5,7 @@
 use crate::library::Library;
 use crate::store::{Lists, Pos, Zone};
 use serde::{Deserialize, Serialize};
-use surveo_protocol::{DeployMode, GameHint, OpenApp, PosteKind, Right, ScreenState, ShareState, WebPolicy, WebState};
+use surveo_protocol::{AlertLevel, AlertMotive, DeployMode, GameHint, OpenApp, PosteKind, Right, ScreenState, ShareState, WebPolicy, WebState};
 use ts_rs::TS;
 
 #[derive(Serialize, Clone, Debug, TS)]
@@ -48,6 +48,46 @@ pub struct ConsoleView {
     pub audit: Option<Vec<AuditView>>,
     /// Console jointe : sa propre mise à jour (MAJ-10, MAJ-11).
     pub console_update: Option<SelfUpdateView>,
+    /// Détection de harcèlement et de détresse, pour le rôle établissement
+    /// (SENS-12, SENS-13).
+    pub vigil: Option<VigilView>,
+    /// Alertes reçues par cette console, la plus récente d'abord (SENS-15).
+    pub vigil_alerts: Vec<VigilAlertView>,
+}
+
+/// Carte « Détection de harcèlement et de détresse » (SENS-12, SENS-13).
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct VigilView {
+    pub on: bool,
+    /// Consoles désignées, en plus de la console responsable (SENS-14).
+    pub recipients: Vec<String>,
+    /// Module livré avec cette console, si elle porte le relais : « version
+    /// 1, 130 Mo par poste ».
+    pub module: Option<String>,
+    /// Module écarté, et pourquoi.
+    pub problem: Option<String>,
+    /// Postes de salle connectés, et où en est leur module.
+    pub online: u32,
+    pub ready: u32,
+    pub downloading: u32,
+    pub failed: Vec<String>,
+}
+
+/// Alerte reçue (SENS-15) : jamais le texte.
+#[derive(Serialize, Clone, Debug, TS)]
+#[ts(export)]
+pub struct VigilAlertView {
+    pub id: String,
+    #[ts(type = "number")]
+    pub at_ms: u64,
+    pub level: AlertLevel,
+    pub motive: AlertMotive,
+    /// « Poste 07 ».
+    pub station: String,
+    pub room: String,
+    /// Enseignant de la séance, quand ce n'est pas celle de cette console.
+    pub teacher: Option<String>,
 }
 
 /// Mise à jour de cette console jointe, dite par un bandeau (MAJ-10,

@@ -19,8 +19,11 @@ collect files, communicate with students, and take control when needed.
 > consoles through the console that hosts the relay, signed by the
 > project, pairing further consoles with a code, rooms, layouts and
 > common lists shared by every console of the school, several
-> consoles joined to one session, and spotting games on the student
-> computers, where nothing but a hint leaves the computer.
+> consoles joined to one session, spotting games on the student
+> computers, where nothing but a hint leaves the computer, and
+> detection of harassment and distress, disabled by default: what the
+> student types is analysed on their computer, and only an alert leaves
+> it, never the text (its model is still on trial).
 
 ## Principles
 

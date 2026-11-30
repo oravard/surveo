@@ -42,6 +42,8 @@ const POLL: &str = "poll";
 const MESSAGE: &str = "message";
 const CAST: &str = "cast";
 const CONSENT: &str = "consent";
+/// Information de l'élève sur l'analyse des textes (SENS-16).
+const VIGIL: &str = "vigil";
 /// Fenêtres de l'écran en pause, une par écran : `pause-0`, `pause-1`…
 const PAUSE: &str = "pause-";
 /// L'agent est toujours sombre, barre de titre comprise, quel que soit
@@ -59,6 +61,7 @@ const POLL_SIZE: (f64, f64) = (480.0, 380.0);
 const MESSAGE_SIZE: (f64, f64) = (500.0, 300.0);
 const CAST_SIZE: (f64, f64) = (960.0, 600.0);
 const CONSENT_SIZE: (f64, f64) = (480.0, 250.0);
+const VIGIL_SIZE: (f64, f64) = (520.0, 290.0);
 /// Durée d'affichage d'une notification.
 const NOTICE_SECONDS: u64 = 8;
 
@@ -91,6 +94,9 @@ struct AppState {
     /// Dernière image de la diffusion reçue (protocole `cast`).
     cast_frame: Mutex<Option<Vec<u8>>>,
     student: Mutex<Option<Student>>,
+    /// Enseignant de la séance où l'analyse des textes commence, tant que
+    /// l'élève n'a pas lu l'information (SENS-16).
+    vigil: Mutex<Option<String>>,
     /// File du fil des fenêtres, pour les commandes de l'interface.
     jobs: Mutex<Option<std::sync::mpsc::Sender<Job>>>,
 }
@@ -109,7 +115,10 @@ fn indicator_size(app: &tauri::AppHandle) -> (f64, f64) {
     // Nommer les consoles jointes (MULTI-9) ne doit pas couper l'heure de
     // fin (REJ-4) : l'indicateur s'élargit d'autant, dans une limite.
     let with: usize = state.session.lock().unwrap().as_ref().map_or(0, |s| s.with.iter().map(|n| n.chars().count() + 4).sum());
-    let width = (INDICATOR_SIZE.0 + with as f64 * 7.5).min(INDICATOR_MAX_WIDTH);
+    // De même pour la ligne des restrictions et des analyses (MAIT-1,
+    // CLASS-11, SENS-16), écrite plus petit.
+    let items: usize = state.restrictions.lock().unwrap().items.iter().map(|i| i.chars().count() + 3).sum();
+    let width = (INDICATOR_SIZE.0 + with as f64 * 7.5).max(60.0 + items as f64 * 6.8).min(INDICATOR_MAX_WIDTH);
     if *state.compact.lock().unwrap() {
         INDICATOR_COMPACT
     } else if state.restrictions.lock().unwrap().items.is_empty() && !sharing {
@@ -262,6 +271,23 @@ fn sync_comm(app: &tauri::AppHandle) {
     sync_indicator(app);
 }
 
+/// Information sur l'analyse des textes, tant que l'élève ne l'a pas lue
+/// (SENS-16).
+fn sync_vigil(app: &tauri::AppHandle) {
+    let wanted = app.state::<AppState>().vigil.lock().unwrap().is_some();
+    match (wanted, app.get_webview_window(VIGIL)) {
+        (true, None) => {
+            if let Err(e) = foreground_window(app, VIGIL, "Surveo · information", VIGIL_SIZE) {
+                log::warn!("information de l'élève impossible à afficher : {e}");
+            }
+        }
+        (false, Some(w)) => {
+            let _ = w.destroy();
+        }
+        _ => {}
+    }
+}
+
 /// Ouvre le panneau élève, ou le montre s'il est ouvert ; il ne prend le
 /// premier plan que si l'élève l'a demandé.
 fn open_panel(app: &tauri::AppHandle, focus: bool) {
@@ -372,6 +398,11 @@ impl Ui for TauriUi {
         *self.app.state::<AppState>().comm.lock().unwrap() = Some(v.clone());
         let _ = self.app.emit("comm", v);
         self.windows(sync_comm);
+    }
+
+    fn vigil_notice(&self, teacher: Option<&str>) {
+        *self.app.state::<AppState>().vigil.lock().unwrap() = teacher.map(Into::into);
+        self.windows(sync_vigil);
     }
 
     fn cast_frame(&self, jpeg: &[u8]) {
@@ -683,6 +714,21 @@ fn show_cast(state: tauri::State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Enseignant nommé par l'information sur l'analyse des textes (SENS-16).
+#[tauri::command]
+fn vigil_teacher(state: tauri::State<'_, AppState>) -> Option<String> {
+    state.vigil.lock().unwrap().clone()
+}
+
+/// « J'ai compris » : l'information se ferme.
+#[tauri::command]
+fn vigil_seen(app: tauri::AppHandle) {
+    *app.state::<AppState>().vigil.lock().unwrap() = None;
+    if let Some(jobs) = app.state::<AppState>().jobs.lock().unwrap().as_ref() {
+        let _ = jobs.send(Box::new(sync_vigil));
+    }
+}
+
 /// Accord ou refus de l'élève d'un poste personnel (DIFF-4).
 #[tauri::command]
 fn consent(state: tauri::State<'_, AppState>, accept: bool) -> Result<(), String> {
@@ -833,7 +879,9 @@ fn main() {
             read_chat,
             set_help,
             show_cast,
-            consent
+            consent,
+            vigil_teacher,
+            vigil_seen
         ])
         .build(tauri::generate_context!())
         .expect("échec du lancement de l'agent")

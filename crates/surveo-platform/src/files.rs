@@ -181,6 +181,19 @@ pub fn copy_hashed(src: &Path, dst: &Path) -> Result<(u64, String)> {
     Ok((size, h.finish()))
 }
 
+/// Empreinte SHA-256 d'un fichier, lu par morceaux.
+pub fn sha256_file(path: &Path) -> Result<String> {
+    let mut f = std::fs::File::open(path)?;
+    let (mut h, mut buf) = (Hasher::default(), vec![0u8; 1 << 16]);
+    loop {
+        let n = std::io::Read::read(&mut f, &mut buf)?;
+        if n == 0 {
+            return Ok(h.finish());
+        }
+        h.update(&buf[..n]);
+    }
+}
+
 /// Lit au plus `len` octets de `path` à partir de `offset`.
 pub fn read_at(path: &Path, offset: u64, len: usize) -> Result<Vec<u8>> {
     use std::io::{Seek, SeekFrom};

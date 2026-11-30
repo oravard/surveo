@@ -797,7 +797,7 @@ mod tests {
     }
 
     fn progress(e: &mut Engine, member: &str, sid: &str, tp: &str, done: Vec<u16>, late: bool, files: Vec<String>) {
-        let msg = AgentMsg::Status { session: Some(sid.into()), screen: ScreenState::Off, web: WebState::Off, tp: Some(TpProgress { tp: tp.into(), done, late }), files, help: None, share: ShareState::Off, game: None };
+        let msg = AgentMsg::Status { session: Some(sid.into()), screen: ScreenState::Off, web: WebState::Off, tp: Some(TpProgress { tp: tp.into(), done, late }), files, help: None, share: ShareState::Off, game: None, vigil: None };
         e.handle(ToConsole::FromAgent { from: member.into(), msg }, T0);
     }
 

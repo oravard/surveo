@@ -10,9 +10,16 @@
 # qui porte le relais les propose aux postes et aux consoles jointes plus
 # anciens (SPEC.md, 7.6 ; IMPL.md, 7.5 et 7.7).
 #
+# Chaque archive porte aussi, dans module-vigilance/, le module de
+# détection de harcèlement et de détresse (SPEC.md, SENS-13 ; IMPL.md,
+# 5.3) : le modèle, ONNX Runtime de chaque système et le runtime Visual
+# C++ pour Windows, signés par la clé du projet. Ses fichiers sources ne
+# sont pas dans le dépôt : ils sont lus dans $SURVEO_MODULE, par défaut
+# ~/.local/share/surveo-build/module-vigilance (IMPL.md, 5.3, « Module »).
+#
 # La clé du projet est lue dans $SURVEO_CLE_PROJET, par défaut
 # ~/.config/surveo/cle-projet.json ; elle ne doit jamais entrer dans le
-# dépôt. Sans elle, les archives sont faites sans mises à jour.
+# dépôt. Sans elle, les archives sont faites sans mises à jour ni module.
 #
 # Usage : scripts/build.sh [--linux-seul]
 set -euo pipefail
@@ -21,6 +28,10 @@ cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 WIN=x86_64-pc-windows-gnu
 KEY=${SURVEO_CLE_PROJET:-$HOME/.config/surveo/cle-projet.json}
+MODULE_SRC=${SURVEO_MODULE:-$HOME/.local/share/surveo-build/module-vigilance}
+# Version du modèle : elle ne change qu'avec le modèle, et un poste qui a
+# déjà le module ne retire que les fichiers changés.
+MODULE_VERSION=1
 
 echo "== Interfaces"
 (cd ui && npm ci --no-audit --no-fund --silent && npm run --silent build)
@@ -54,12 +65,26 @@ else
   echo "!! Clé du projet introuvable ($KEY) : archives sans mises à jour" >&2
 fi
 
+# Module de vigilance, signé, livré avec la console (SENS-13).
+MODULE=dist/module-vigilance
+if [[ -f "$KEY" && -d "$MODULE_SRC" ]]; then
+  echo "== Module de vigilance"
+  mkdir -p "$MODULE"
+  cp -r "$MODULE_SRC"/. "$MODULE"/
+  rm -f "$MODULE/module.maj"
+  target/release/surveo-signer module "$KEY" "$MODULE_VERSION" "$MODULE" > /dev/null
+  target/release/surveo-signer verifier-module "$MODULE"
+else
+  echo "!! Module de vigilance absent ($MODULE_SRC) ou clé du projet introuvable : archives sans module" >&2
+fi
+
 assemble() { # $1 = système, puis les fichiers à livrer
   local os=$1; shift
   local dir="dist/surveo-$VERSION-$os"
   mkdir -p "$dir"
   cp "$@" "$dir/"
   if [[ -d "$UPDATES" ]]; then cp -r "$UPDATES" "$dir/"; fi
+  if [[ -d "$MODULE" ]]; then cp -r "$MODULE" "$dir/"; fi
   sed "s/{VERSION}/$VERSION/" scripts/LISEZMOI.txt > "$dir/LISEZMOI.txt"
   (cd "$dir" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum -- > SHA256SUMS)
 }
@@ -73,6 +98,6 @@ if [[ "${1:-}" != "--linux-seul" ]]; then
   (cd dist && rm -f "surveo-$VERSION-windows.zip" && zip -qr "surveo-$VERSION-windows.zip" "surveo-$VERSION-windows")
 fi
 
-rm -rf "$UPDATES"
+rm -rf "$UPDATES" "$MODULE"
 (cd dist && sha256sum -- *.tar.gz *.zip 2>/dev/null > SHA256SUMS || true)
 ls -l dist

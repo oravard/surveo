@@ -3,8 +3,10 @@
   // (SALLE-1) et conduite de la séance : ouvrir, prolonger, clôturer
   // (SEANCE-1, SEANCE-3, SEANCE-5). La séance d'une autre console dans la
   // salle se rejoint d'ici (MULTI-6) ; la responsable nomme les consoles
-  // jointes (MULTI-10).
+  // jointes (MULTI-10). Les alertes de vigilance y ont leur compteur
+  // (SENS-15).
   import Icon from '$shared/Icon.svelte';
+  import VigilAlerts from './VigilAlerts.svelte';
   import { hhmm, duration } from '$shared/time';
   import { ui, call, toast, hasRight, guest, type DialogKind } from './store.svelte';
 
@@ -105,6 +107,7 @@
   </div>
 
   <span class="spacer"></span>
+  <VigilAlerts />
   <span class="who"><b>{view.setup?.teacher}</b> · {view.setup?.etab_name}</span>
 </header>
 

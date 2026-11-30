@@ -15,6 +15,8 @@ import type { SelfUpdateView } from "./SelfUpdateView";
 import type { SessionView } from "./SessionView";
 import type { SetupView } from "./SetupView";
 import type { UpdatesView } from "./UpdatesView";
+import type { VigilAlertView } from "./VigilAlertView";
+import type { VigilView } from "./VigilView";
 
 export type ConsoleView = { 
 /**
@@ -76,4 +78,13 @@ audit: Array<AuditView> | null,
 /**
  * Console jointe : sa propre mise à jour (MAJ-10, MAJ-11).
  */
-console_update: SelfUpdateView | null, };
+console_update: SelfUpdateView | null, 
+/**
+ * Détection de harcèlement et de détresse, pour le rôle établissement
+ * (SENS-12, SENS-13).
+ */
+vigil: VigilView | null, 
+/**
+ * Alertes reçues par cette console, la plus récente d'abord (SENS-15).
+ */
+vigil_alerts: Array<VigilAlertView>, };

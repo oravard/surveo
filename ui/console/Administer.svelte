@@ -3,8 +3,9 @@
   // les rôles de la console (ROLE-3). Technicien : postes de la salle,
   // déploiement et mises à jour (7.2, 7.6). Établissement : consoles de
   // l'établissement, appairage et retrait (6.5), leur version et leur
-  // mise à jour (MAJ-12), repérage des jeux (CLASS-9), journal d'audit
-  // (6.7, AUDITC-3).
+  // mise à jour (MAJ-12), repérage des jeux (CLASS-9), détection de
+  // harcèlement et de détresse (SENS-12 à SENS-14), journal d'audit (6.7,
+  // AUDITC-3).
   import { save } from '@tauri-apps/plugin-dialog';
   import Icon from '$shared/Icon.svelte';
   import { hhmm } from '$shared/time';
@@ -70,6 +71,32 @@
     if (view.config.games !== on) call('set_etab_games', { on });
   }
 
+  // Détection de harcèlement et de détresse : l'activation se confirme
+  // (SENS-12) ; la console responsable reçoit toujours les alertes, les
+  // consoles cochées en plus (SENS-14).
+  const vigil = $derived(view.vigil);
+  let confirmVigil = $state(false);
+  const designable = $derived((cons?.consoles ?? []).filter((c) => !c.revoked));
+
+  function setVigil(on: boolean) {
+    if (!vigil || vigil.on === on) return;
+    if (on) confirmVigil = true;
+    else call('set_etab_vigil', { on: false, recipients: [] });
+  }
+
+  async function activateVigil() {
+    confirmVigil = false;
+    if (await call('set_etab_vigil', { on: true, recipients: [] })) {
+      toast({ text: 'Détection de harcèlement et de détresse activée', detail: 'Les postes de salle téléchargent le module.', warning: false });
+    }
+  }
+
+  function designate(member: string, on: boolean) {
+    if (!vigil) return;
+    const recipients = on ? [...vigil.recipients, member] : vigil.recipients.filter((m) => m !== member);
+    call('set_etab_vigil', { on: true, recipients });
+  }
+
   function setAuto(auto: boolean) {
     if (upd && upd.auto !== auto) call('set_update_auto', { auto });
   }
@@ -90,10 +117,10 @@
         {view.setup?.hosts_relay ? 'Elle porte le relais de l’établissement.' : 'Elle se joint au relais d’une autre console.'}
         {holdsKey ? 'Elle détient la clé d’établissement.' : ''}
       </p>
-      <!-- Configuration de l'établissement : salles, plans, listes communes, repérage des jeux (RECONF-6, CLASS-9). -->
+      <!-- Configuration de l'établissement : salles, plans, listes communes, repérage des jeux, détection de harcèlement et de détresse (RECONF-6, CLASS-9, SENS-12). -->
       <p class="note">
         {#if view.config.held_here}
-          Elle tient la configuration de l’établissement (salles, plans, listes communes, repérage des jeux), version <span class="mono">{view.config.serial}</span>.
+          Elle tient la configuration de l’établissement (salles, plans, listes communes, repérage des jeux, détection de harcèlement et de détresse), version <span class="mono">{view.config.serial}</span>.
         {:else if view.config.serial}
           Configuration de l’établissement reçue du relais, version <span class="mono">{view.config.serial}</span>.
         {:else}
@@ -239,6 +266,46 @@
         <p class="note">Seule une indication sort du poste, avec le nom de l'application : jamais le titre d'une fenêtre ni l'adresse d'un site. L'élève voit que le repérage a lieu.</p>
       </section>
     {/if}
+    {#if etab && vigil}
+      <section class="card">
+        <h3><Icon name="shield" size={16} />Détection de harcèlement et de détresse<span class="role">Établissement</span></h3>
+        <p>Pendant les séances, les postes de salle analysent ce que les élèves écrivent, sur le poste même. Seule une alerte en sort, avec un niveau et un motif : jamais le texte.</p>
+        <p class="warn">Modèle en essai : il signale encore souvent des phrases ordinaires.</p>
+        <!-- Rendu de nouveau quand la confirmation se ferme : « Annuler » remet le choix en place. -->
+        {#key confirmVigil}
+        <div class="choices" role="radiogroup" aria-label="Détection de harcèlement et de détresse">
+          <label class="radio">
+            <input type="radio" name="vigil" checked={!vigil.on} onchange={() => setVigil(false)} />
+            <span>Désactivée<small>Rien n'est analysé ; le module est effacé des postes.</small></span>
+          </label>
+          <label class="radio">
+            <input type="radio" name="vigil" checked={vigil.on} onchange={() => setVigil(true)} />
+            <span>Activée<small>Jamais pendant un examen, ni sur un poste personnel. L'élève en est informé à chaque séance.</small></span>
+          </label>
+        </div>
+        {/key}
+        {#if vigil.on}
+          <fieldset class="grant">
+            <legend>Reçoivent les alertes</legend>
+            <label><input type="checkbox" checked disabled />La console responsable de la séance</label>
+            {#each designable as c (c.member)}
+              <label><input type="checkbox" checked={vigil.recipients.includes(c.member)} onchange={(e) => designate(c.member, (e.currentTarget as HTMLInputElement).checked)} />{c.name}{c.me ? ' (cette console)' : ''}</label>
+            {/each}
+          </fieldset>
+          <p class="note">
+            Module prêt sur <span class="mono">{vigil.ready}</span> poste{vigil.ready > 1 ? 's' : ''} de salle connecté{vigil.ready > 1 ? 's' : ''} sur <span class="mono">{vigil.online}</span>{vigil.downloading ? `, ${vigil.downloading} en téléchargement` : ''}.
+          </p>
+          {#each vigil.failed as f}<p class="note warn">{f}</p>{/each}
+        {/if}
+        {#if vigil.module}
+          <p class="note">Module livré avec cette console : {vigil.module}.</p>
+        {:else if vigil.problem}
+          <p class="note warn">Module écarté : {vigil.problem}</p>
+        {:else if view.config.held_here}
+          <p class="note warn">Cette console n'a pas le module : installez-la depuis l'archive complète de Surveo.</p>
+        {/if}
+      </section>
+    {/if}
     {#if etab && view.audit}
       <section class="card wide">
         <h3><Icon name="list" size={16} />Journal d'audit<span class="role">Établissement</span></h3>
@@ -255,6 +322,16 @@
     {/if}
   </div>
 </div>
+
+{#if confirmVigil}
+  <Dialog title="Activer la détection de harcèlement et de détresse ?" onclose={() => (confirmVigil = false)}>
+    <p>Les postes analyseront ce que les élèves écrivent pendant les séances. Ce traitement suppose une analyse d'impact (AIPD) et l'information des élèves, par exemple dans la charte informatique.</p>
+    <div class="row">
+      <button type="button" class="btn ghost" onclick={() => (confirmVigil = false)}>Annuler</button>
+      <button type="button" class="btn primary" onclick={activateVigil}>Activer</button>
+    </div>
+  </Dialog>
+{/if}
 
 {#if revoking}
   <Dialog title="Retirer {revoking.name} de l'établissement ?" onclose={() => (revoking = null)}>

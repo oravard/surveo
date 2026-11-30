@@ -474,7 +474,7 @@ async fn a_late_console_gets_the_last_status_of_each_station() {
     let package = etab.package(&"b204".into(), "B204", PosteKind::Salle, vec![]);
     let agent = Identity::enroll_agent(&package, "poste-1").unwrap();
     let (mut ws, _) = handshake::connect(&addr, &agent, &trust, Some(&info("PC-01"))).await.unwrap();
-    let status = AgentMsg::Status { session: Some("s1".into()), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game: None };
+    let status = AgentMsg::Status { session: Some("s1".into()), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game: None, vigil: None };
     ws.send(WsMessage::Text(serde_json::to_string(&status).unwrap().into())).await.unwrap();
     let _ = next_text(&mut first).await; // arrivée du poste
     assert_eq!(next_text(&mut first).await, ToConsole::FromAgent { from: "poste-1".into(), msg: status.clone() });

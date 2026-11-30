@@ -20,8 +20,11 @@ quand il le faut.
 > console qui porte le relais, signées par le projet, l'appairage d'autres
 > consoles par un code, les salles, plans et listes communes partagés par
 > toutes les consoles de l'établissement, plusieurs consoles sur une
-> même séance, et le repérage des jeux sur les postes, sans que rien
-> d'autre qu'une indication n'en sorte.
+> même séance, le repérage des jeux sur les postes, sans que rien
+> d'autre qu'une indication n'en sorte, et la détection de harcèlement
+> et de détresse, désactivée par défaut : le texte que l'élève écrit est
+> analysé sur son poste, et seule une alerte en sort, sans le texte (son
+> modèle est encore en essai).
 
 ## Principes
 

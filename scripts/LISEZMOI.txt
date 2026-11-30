@@ -1,7 +1,7 @@
-Surveo {VERSION} — version d'essai « repérage des jeux »
-========================================================
+Surveo {VERSION} — version d'essai « harcèlement et détresse »
+==============================================================
 
-Cette version contient les onze premières tranches de Surveo :
+Cette version contient les douze premières tranches de Surveo :
   - la console de l'enseignant, avec son relais intégré (aucun serveur) ;
   - l'agent des postes élèves ;
   - le plan de la salle, les miniatures des écrans, l'ouverture, la
@@ -27,11 +27,16 @@ Cette version contient les onze premières tranches de Surveo :
   - la mise à jour des consoles : les consoles jointes reçoivent la
     version de celle qui porte le relais ;
   - le repérage des jeux : une pastille « Jeu ? » sur la tuile d'un poste
-    où un jeu semble ouvert ; seule cette indication sort du poste.
+    où un jeu semble ouvert ; seule cette indication sort du poste ;
+  - la détection de harcèlement et de détresse, désactivée par défaut :
+    activée par l'établissement, elle analyse sur le poste ce que l'élève
+    écrit, et seule une alerte en sort, sans le texte. Son modèle est
+    encore en essai : il signale souvent des phrases ordinaires.
 
-Passer de la 0.10 à cette version : installez-la sur la seule console
-qui porte le relais, avec son dossier mises-a-jour. Les consoles jointes
-0.10 la reçoivent d'elles-mêmes (voir 3., « Mise à jour des consoles »),
+Passer de la 0.10 ou de la 0.11 à cette version : installez-la sur la
+seule console qui porte le relais, avec ses dossiers mises-a-jour et
+module-vigilance. Les consoles jointes 0.10 et 0.11 la reçoivent
+d'elles-mêmes (voir 3., « Mise à jour des consoles »),
 et les postes se mettent à jour d'eux-mêmes, hors séance (voir 3.,
 « Mises à jour et administration »).
 
@@ -57,7 +62,10 @@ ne l'est pas.
   Linux   : ./surveo-console
   Gardez aussi le dossier mises-a-jour à côté de la console : il contient
   les agents qu'elle propose aux postes plus anciens, et les consoles
-  qu'elle propose aux consoles jointes plus anciennes.
+  qu'elle propose aux consoles jointes plus anciennes. De même pour le
+  dossier module-vigilance (160 Mo) : le module de détection de
+  harcèlement et de détresse, que la console livre aux postes quand
+  l'établissement l'active.
 
   - Au premier lancement, créez l'établissement (un nom, et votre nom
     tel que les élèves le verront). Sur une seconde console, choisissez
@@ -227,7 +235,7 @@ ne l'est pas.
   - Le journal d'audit consigne les séances, les restrictions, les
     paquets d'installation et les mises à jour ; « Exporter… » l'enregistre
     pour un tableur.
-  Pour l'essayer : des postes en 0.5 à 0.10 et cette console. Ils
+  Pour l'essayer : des postes en 0.5 à 0.11 et cette console. Ils
   passent en {VERSION} d'eux-mêmes, hors séance.
 
   Plusieurs consoles (une seule porte le relais, celle qui a créé
@@ -283,7 +291,8 @@ ne l'est pas.
   - Le journal d'audit de la première console consigne les arrivées et
     départs des consoles jointes.
 
-  Mise à jour des consoles (depuis une console 0.10 jointe à celle-ci) :
+  Mise à jour des consoles (depuis une console 0.10 ou 0.11 jointe à
+  celle-ci) :
   - Installez la nouvelle version sur la seule console qui porte le
     relais. Chaque console jointe plus ancienne la reçoit à sa connexion,
     signée par le projet, quel que soit le réglage des postes (« Figées »
@@ -325,6 +334,35 @@ ne l'est pas.
     « Désactivé » l'arrête dans toutes les salles, et l'option disparaît
     de « Plus » ; le journal d'audit le consigne.
 
+  Détection de harcèlement et de détresse (désactivée par défaut ; rôle
+  établissement) :
+  - « Administrer » > « Détection de harcèlement et de détresse » :
+    « Activée » demande une confirmation (analyse d'impact, information
+    des élèves). Chaque poste de salle télécharge alors le module, de
+    130 à 145 Mo, sans rien interrompre ; la carte dit sur combien de
+    postes il est prêt. Le journal d'audit consigne l'activation.
+  - « Reçoivent les alertes » : la console responsable de la séance
+    toujours ; cochez une autre console (vie scolaire, infirmerie) pour
+    qu'elle les reçoive aussi, tant qu'elle est ouverte, même hors séance.
+  - À l'ouverture de la séance, l'élève voit une fenêtre « Analyse de ce
+    que vous écrivez » (« J'ai compris »), et l'indicateur dit « Ce que
+    vous écrivez est analysé sur ce poste, sans être transmis ni
+    gardé. ».
+  - Écrire sur un poste, dans un navigateur ou un éditeur de texte, une
+    phrase comme « Je n'en peux plus, je veux mourir. » et l'envoyer (ou
+    la terminer par un point) : en quelques secondes, la console affiche
+    « Alerte de vigilance » et un bouton « Vigilance » en haut ; il ouvre
+    la liste : « Préoccupant · Détresse possible · Poste 07, B204 ·
+    14:05 ». Jamais le texte. « Vu » retire l'alerte. Rien sur la tuile.
+  - Une insulte isolée donne « À surveiller » ; trois phrases repérées en
+    dix minutes, « Préoccupant ».
+  - Un champ de mot de passe n'est jamais lu. Pendant un examen, rien
+    n'est analysé.
+  - « Désactivée » : l'analyse cesse et le module est effacé des postes.
+  - Linux : un navigateur ouvert avant que le module soit arrivé sur le
+    poste n'est lu qu'après avoir été relancé. Fermez la session de
+    l'élève et rouvrez-la après l'activation.
+
 
 4. Limites connues de cette version
 -----------------------------------
@@ -364,6 +402,14 @@ ne l'est pas.
     liste des jeux est celle de l'agent : un établissement ne peut pas
     encore y ajouter les siens. Une page qui parle d'un jeu peut donner
     une fausse indication : c'est un signe, à vérifier.
+  - Détection de harcèlement et de détresse : le modèle est celui de
+    l'ancienne version, en essai : il signale souvent des phrases
+    ordinaires (« J'ai oublié mon mot de passe de l'ENT. »). Il sera
+    réentraîné. Pas encore essayée sur un vrai poste Windows, ni avec
+    Chrome, LibreOffice ou les applications Qt sous Linux. Seul ce que
+    l'élève écrit est analysé, pas ce qu'il reçoit. Une console désignée
+    fermée ne reçoit pas les alertes plus tard. Pendant une séance, le
+    modèle occupe environ 200 Mo de mémoire sur chaque poste.
   - Les rendus restent dans Documents/Surveo/Rendus de l'enseignant tant
     qu'il ne les supprime pas.
   - La diffusion envoie jusqu'à 4 images par seconde, de 1600 pixels de

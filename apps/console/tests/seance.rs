@@ -6,7 +6,9 @@
 //! l'enseignant, demande de l'aide, reçoit une diffusion et voit son
 //! écran diffusé. Une seconde console rejoint l'établissement par un code,
 //! se joint au relais de la première, puis en est retirée ; une autre se
-//! joint à la séance de la première.
+//! joint à la séance de la première. Le module de harcèlement et de
+//! détresse est tiré par le poste, et ses alertes ne vont qu'aux consoles
+//! désignées.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -40,6 +42,8 @@ struct RecordingUi {
     panel: Mutex<Option<PanelView>>,
     comm: Mutex<Option<CommView>>,
     cast_frames: AtomicUsize,
+    /// Information de l'élève sur l'analyse des textes (SENS-16).
+    vigil_notice: Mutex<Vec<Option<String>>>,
 }
 
 impl Ui for RecordingUi {
@@ -68,6 +72,9 @@ impl Ui for RecordingUi {
     fn cast_frame(&self, jpeg: &[u8]) {
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
         self.cast_frames.fetch_add(1, Ordering::Relaxed);
+    }
+    fn vigil_notice(&self, teacher: Option<&str>) {
+        self.vigil_notice.lock().unwrap().push(teacher.map(Into::into));
     }
 }
 
@@ -860,6 +867,166 @@ async fn a_joined_console_receives_the_version_of_the_relay_console() {
     until("installation annoncée", || row().update.is_some_and(|u| u.contains("installation"))).await;
     let audit = host.lock().unwrap().view().audit.unwrap();
     assert!(audit.iter().any(|a| a.action == "Mise à jour de la console en 99.0.0 proposée" && a.target == "console de Mme Martin"), "{audit:?}");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Une console appairée à `host` par un code, jointe à son relais.
+async fn paired_console(host: &Arc<Mutex<Engine>>, addr: &str, dir: std::path::PathBuf, name: &str, port: u16) -> Arc<Mutex<Engine>> {
+    use surveo_console::remote;
+    let code = host.lock().unwrap().start_pairing(&[surveo_protocol::Right::Teacher], now_ms()).unwrap();
+    let (grant, secret, via) = remote::pair(&code, name, Some(addr), CONSOLE_VERSION, port).await.unwrap();
+    let mut e = Engine::new(Store::new(dir), now_ms()).unwrap();
+    e.join_establishment(grant, secret, name, &via, now_ms()).unwrap();
+    let (me, trust, known) = e.client_identity().unwrap();
+    let (ws, at, _) = remote::connect(&me, &trust, &known, CONSOLE_VERSION, port).await.unwrap();
+    let (link, frames) = remote::link(ws);
+    e.relay_joined(&at, Box::new(link));
+    let e = Arc::new(Mutex::new(e));
+    drive(e.clone(), frames);
+    e
+}
+
+/// Champ où l'élève écrit, tenu par le test.
+struct ScriptedField(Arc<Mutex<Option<surveo_platform::typing::Field>>>);
+
+impl surveo_agent::vigil::FieldSource for ScriptedField {
+    fn focused(&mut self) -> Option<surveo_platform::typing::Field> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// Classifieur d'essai : « détresse » quand la phrase parle de mourir.
+struct WordClassifier;
+
+impl surveo_agent::vigil::model::Classify for WordClassifier {
+    fn classify(&mut self, text: &str) -> Result<Vec<f32>, String> {
+        Ok(if text.contains("mourir") { vec![0.01, 0.01, 0.97, 0.01] } else { vec![0.97, 0.01, 0.01, 0.01] })
+    }
+}
+
+/// Module de harcèlement et de détresse de bout en bout, à travers le
+/// relais réel (SENS-2 à SENS-16) : activé par l'établissement, tiré et
+/// vérifié par le poste ; pendant la séance, une phrase de détresse
+/// écrite par l'élève donne une alerte à la console responsable et à la
+/// console désignée, et pas à une autre ; l'examen suspend l'analyse ; la
+/// désactivation efface le module du poste.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distress_sentence_alerts_the_designated_consoles_only() {
+    use surveo_identity::release::{Module, ModuleFile, ProjectKey, MODULE_FILE};
+    use surveo_platform::files::sha256_hex;
+    use surveo_protocol::{AlertLevel, AlertMotive};
+    let tmp = std::env::temp_dir().join(format!("surveo-e2e-{}", random_id()));
+
+    // Module signé par une clé d'essai, que le poste reconnaît.
+    let key = ProjectKey::generate();
+    let mdir = tmp.join("module-vigilance");
+    let model = vec![3u8; 600_000];
+    let mut described = vec![];
+    for (name, platform, data) in [("modele.onnx", None, &model[..]), ("libonnxruntime.so", Some("linux-x86_64"), &b"moteur"[..]), ("onnxruntime.dll", Some("windows-x86_64"), &b"moteur"[..])] {
+        let d = platform.map_or(mdir.clone(), |p| mdir.join(p));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(name), data).unwrap();
+        described.push(ModuleFile { name: name.into(), platform: platform.map(Into::into), size: data.len() as u64, sha256: sha256_hex(data) });
+    }
+    let labels = ["neutre", "toxique", "détresse", "harcèlement"].map(String::from).to_vec();
+    let m = Module { v: 1, module: "vigilance".into(), version: "1".into(), labels, files: described };
+    surveo_identity::save_json(&mdir.join(MODULE_FILE), &key.sign_module(&m), false).unwrap();
+
+    let mut host = Engine::new(Store::new(tmp.join("console")), now_ms()).unwrap();
+    host.create_establishment("Lycée test", "M. Durand").unwrap();
+    let room = host.create_room("B204", 6, 5).unwrap();
+    host.set_vigil_module(surveo_console::engine::load_module(&mdir, &key.verifying_key()));
+    let r = host.relay_setup().unwrap();
+    let relay = Relay::start(RelayConfig { identity: r.relay, trust: r.trust, port: 0, discovery: None, revocations: None }).await.unwrap();
+    let addr = format!("127.0.0.1:{}", relay.port());
+    let local = relay.attach_console(&r.console, &r.name, &r.rights, &surveo_protocol::ConsoleInfo::default());
+    host.attach(Box::new(local.sender.clone()));
+    let host = Arc::new(Mutex::new(host));
+    drive(host.clone(), local.frames);
+
+    // La vie scolaire est désignée ; Mme Martin ne l'est pas.
+    let school = paired_console(&host, &addr, tmp.join("vie-scolaire"), "Vie scolaire", 47971).await;
+    let other = paired_console(&host, &addr, tmp.join("console-3"), "Mme Martin", 47972).await;
+    let school_id = school.lock().unwrap().client_identity().unwrap().0.member().to_string();
+
+    // Un poste de la salle, avec un classifieur et un champ d'essai.
+    let mut package = host.lock().unwrap().package(&room).unwrap();
+    package.relays = vec![addr.clone()];
+    let identity = Identity::enroll_agent(&package, &new_member_id("poste")).unwrap();
+    let mut setup = AgentSetup::new(tmp.join("agent"), package, identity);
+    setup.files_dir = tmp.join("eleve").join("Surveo");
+    setup.discovery_port = 47973;
+    setup.proxy = Arc::new(MemoryProxy::default());
+    setup.update_key = key.verifying_key();
+    setup.vigil_period = Duration::from_millis(100);
+    let field = Arc::new(Mutex::new(None));
+    let (f, loads) = (field.clone(), Arc::new(AtomicUsize::new(0)));
+    let l = loads.clone();
+    setup.vigil_engine = Some(Arc::new(move |i: &surveo_agent::vigil::module::Installed| {
+        assert_eq!(std::fs::read(i.path("libonnxruntime.so")).unwrap(), b"moteur", "le moteur de ce système");
+        l.fetch_add(1, Ordering::Relaxed);
+        Ok((Box::new(WordClassifier) as Box<dyn surveo_agent::vigil::model::Classify>, Box::new(ScriptedField(f.clone())) as Box<dyn surveo_agent::vigil::FieldSource>))
+    }));
+    let ui = Arc::new(RecordingUi::default());
+    let (_student, run) = core::prepare(setup, ui.clone()).unwrap();
+    tokio::spawn(run);
+    let card = || host.lock().unwrap().view().vigil.unwrap();
+    until("poste connecté", || card().online == 1).await;
+    assert_eq!(card().ready, 0, "désactivé par défaut (SENS-2)");
+
+    // Activé : le poste tire le module et le dit prêt (SENS-13).
+    host.lock().unwrap().set_etab_vigil(true, &[school_id]).unwrap();
+    until("module prêt sur le poste", || card().ready == 1).await;
+    assert!(tmp.join("agent/vigilance/1/modele.onnx").exists());
+
+    // Séance : l'analyse a lieu, l'élève en est informé (SENS-16).
+    host.lock().unwrap().open_session(now_ms() + DEFAULT_DURATION_MS, now_ms()).unwrap();
+    let line = || ui.restrictions.lock().unwrap().items.iter().any(|i| i == surveo_agent::restrict::VIGIL_LINE);
+    until("indicateur de l'analyse", line).await;
+    assert_eq!(ui.vigil_notice.lock().unwrap().as_slice(), [Some("M. Durand".to_string())]);
+
+    // L'élève écrit un message de détresse et l'envoie (SENS-9).
+    let write = |t: &str| *field.lock().unwrap() = Some(surveo_platform::typing::Field { key: "messagerie".into(), text: t.into() });
+    write("");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    write("je veux mourir");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    write("");
+    let alerts = |e: &Arc<Mutex<Engine>>| e.lock().unwrap().view().vigil_alerts;
+    until("alerte à la console responsable", || alerts(&host).len() == 1).await;
+    until("alerte à la console désignée", || alerts(&school).len() == 1).await;
+    let (a, b) = (alerts(&host).remove(0), alerts(&school).remove(0));
+    assert_eq!((a.level, a.motive, a.station.as_str(), a.teacher), (AlertLevel::Concerning, AlertMotive::Distress, "Poste 01", None));
+    assert_eq!((b.room.as_str(), b.teacher.as_deref()), ("B204", Some("M. Durand")));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(alerts(&other).is_empty(), "une console non désignée ne reçoit rien (SENS-14)");
+    // Une phrase ordinaire ne donne rien.
+    write("Je ne trouve pas le fichier.");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    write("");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(alerts(&host).len(), 1);
+
+    // Examen : aucune analyse (IA-4), le modèle est déchargé.
+    host.lock().unwrap().set_exam(Some((now_ms() + 600_000, vec![])), now_ms()).unwrap();
+    until("analyse suspendue pendant l'examen", || !line()).await;
+    write("je vais mourir");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    write("");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(alerts(&host).len(), 1);
+    host.lock().unwrap().set_exam(None, now_ms()).unwrap();
+    until("analyse reprise après l'examen", line).await;
+    assert_eq!(loads.load(Ordering::Relaxed), 2);
+
+    // Désactivé : l'analyse cesse, le module est effacé du poste (SENS-2).
+    host.lock().unwrap().set_etab_vigil(false, &[]).unwrap();
+    until("module effacé du poste", || !tmp.join("agent/vigilance").exists()).await;
+    until("analyse arrêtée", || !line()).await;
+    until("carte à jour", || card().ready == 0).await;
+    let audit = host.lock().unwrap().view().audit.unwrap();
+    assert!(audit.iter().any(|a| a.action == "Détection de harcèlement et de détresse activée" && a.target == "Console responsable de la séance, Vie scolaire"), "{audit:?}");
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

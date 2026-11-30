@@ -716,7 +716,7 @@ mod tests {
     use crate::store::Store;
 
     fn status(e: &mut Engine, member: &str, sid: &str, help: Option<&str>, share: ShareState) {
-        let msg = AgentMsg::Status { session: Some(sid.into()), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: help.map(Into::into), share, game: None };
+        let msg = AgentMsg::Status { session: Some(sid.into()), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: help.map(Into::into), share, game: None, vigil: None };
         e.handle(ToConsole::FromAgent { from: member.into(), msg }, T0);
     }
 

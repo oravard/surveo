@@ -8,6 +8,7 @@
 //!   filtrage web par le proxy local [`webfilter`] ;
 //! - [`peda`] : TP, fichiers reçus, rendus et sondage (SPEC.md, chap. 3) ;
 //! - [`games`] : repérage des jeux (SPEC.md, 5.3) ;
+//! - [`vigil`] : détection de harcèlement et de détresse (SPEC.md, 5.4) ;
 //! - [`comm`] : messages, conversation, demande d'aide et diffusion
 //!   d'écran (SPEC.md, chap. 4) ;
 //! - [`update`] : mise à jour signée, reçue par le relais (SPEC.md, 7.6),
@@ -23,4 +24,5 @@ pub mod peda;
 pub mod restrict;
 pub mod setup;
 pub use surveo_update as update;
+pub mod vigil;
 pub mod webfilter;

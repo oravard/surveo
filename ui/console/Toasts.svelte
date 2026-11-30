@@ -7,7 +7,7 @@
 <div class="toasts" aria-live="polite">
   {#each ui.toasts as t (t.id)}
     <div class="toast" class:warn={t.warning}>
-      <Icon name={t.warning ? 'wifioff' : 'check'} />
+      <Icon name={t.text === 'Alerte de vigilance' ? 'shield' : t.warning ? 'wifioff' : 'check'} />
       <div class="tx">{t.text}{#if t.detail}<small>{t.detail}</small>{/if}</div>
       {#if t.undo}
         <button type="button" onclick={() => { t.undo?.(); dismiss(t.id); }}>Annuler</button>

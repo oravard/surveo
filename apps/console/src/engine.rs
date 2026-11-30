@@ -4,7 +4,8 @@
 //! (7.6) dans [`update`], les consoles de l'établissement (6.5) dans
 //! [`consoles`], la configuration de l'établissement — salles, plans et
 //! listes communes (RECONF-6) — dans [`config`], plusieurs consoles sur
-//! une séance (MULTI-1 à MULTI-11) dans [`multi`]. Les actions sensibles
+//! une séance (MULTI-1 à MULTI-11) dans [`multi`], la détection de
+//! harcèlement et de détresse (5.4) dans [`vigil`]. Les actions sensibles
 //! sont consignées au journal d'audit (AUDIT-1), que lit le rôle
 //! établissement.
 //!
@@ -27,9 +28,11 @@ mod multi;
 mod peda;
 mod selfupdate;
 mod update;
+mod vigil;
 
 pub use comm::StationFrame;
 pub use update::{load_packages, Package, CONSOLE_VERSION};
+pub use vigil::{load_module, VigilModule};
 
 use crate::library::Library;
 use crate::store::{AppList, Archive, ExamState, JournalEntry, Lists, PairedConsole, Pos, Profile, Room, Session, SessionRestrictions, SiteList, Station, Store, UpdatePolicy};
@@ -81,6 +84,8 @@ struct Online {
     share: ShareState,
     /// Jeu repéré sur le poste (CLASS-5).
     game: Option<GameHint>,
+    /// Module de détection de harcèlement et de détresse (SENS-13).
+    vigil: Option<VigilState>,
 }
 
 /// Action envoyée à plusieurs postes, en attente de leurs réponses
@@ -163,8 +168,11 @@ pub struct Engine {
     common: Lists,
     /// Repérage des jeux désactivé pour l'établissement (CLASS-9).
     games_off: bool,
+    /// Détection de harcèlement et de détresse activée par l'établissement,
+    /// et ses consoles désignées (SENS-12, SENS-14).
+    vigil: Option<vigil::VigilConfig>,
     /// Configuration signée la plus récente, d'où viennent `rooms`,
-    /// `common` et `games_off`.
+    /// `common`, `games_off` et `vigil`.
     config: Option<SignedConfig>,
     /// Modifications demandées à la console qui tient la configuration, en
     /// attente de sa réponse (RECONF-7).
@@ -228,6 +236,12 @@ pub struct Engine {
     relay_newer: bool,
     /// Dernières entrées du journal d'audit, la plus récente d'abord.
     audit: VecDeque<JournalEntry>,
+    /// Module de vigilance livré avec la console, ou pourquoi il a été
+    /// écarté (SENS-13).
+    vigil_module: Option<VigilModule>,
+    vigil_problem: Option<String>,
+    /// Alertes reçues, en mémoire seulement (SENSC-1).
+    vigil_alerts: VecDeque<vigil::Received>,
     /// Code d'appairage en attente (PAIR-1).
     pairing: Option<consoles::Pairing>,
     /// Consoles appairées par celle-ci, et consoles retirées (PAIR-11).
@@ -312,7 +326,7 @@ impl Engine {
             }
         }
         let (body, config) = Self::load_config(&store, trust.as_ref());
-        let (rooms, common, games_off) = (body.rooms, body.common, body.games_off);
+        let (rooms, common, games_off, vigil) = (body.rooms, body.common, body.games_off, body.vigil);
         // Une séance dont l'échéance est passée pendant que la console était
         // fermée est terminée : les postes l'ont quittée d'eux-mêmes.
         let session = store.session().filter(|s| now < s.end_ms + MARGIN_MS);
@@ -334,6 +348,7 @@ impl Engine {
             rooms,
             common,
             games_off,
+            vigil,
             config,
             edits: HashMap::new(),
             awaited_room: None,
@@ -370,6 +385,9 @@ impl Engine {
             own_update: None,
             relay_newer: false,
             audit,
+            vigil_module: None,
+            vigil_problem: None,
+            vigil_alerts: VecDeque::new(),
             pairing: None,
             paired,
             revocations,
@@ -572,7 +590,8 @@ impl Engine {
                     }
                 }
             }
-            ToConsole::FromAgent { from, msg: AgentMsg::Status { session, screen, web, tp, files, help, share, game } } => {
+            ToConsole::FromAgent { from, msg: AgentMsg::Status { session, screen, web, tp, files, help, share, game, vigil } } => {
+                self.vigil_status(&from, vigil);
                 self.focus_status(&from, session.as_ref());
                 self.agent_status(&from, session, screen, web, game, now);
                 self.agent_progress(&from, tp, files);
@@ -582,7 +601,7 @@ impl Engine {
                 self.apps.insert(from, apps);
             }
             ToConsole::FromAgent { from, msg: AgentMsg::Fetch { file, offset, len } } => {
-                if !self.update_fetch(&from, &file, offset, len) {
+                if !self.update_fetch(&from, &file, offset, len) && !self.vigil_fetch(&from, &file, offset, len) {
                     self.serve_fetch(&from, &file, offset, len);
                 }
             }
@@ -590,6 +609,7 @@ impl Engine {
             ToConsole::FromAgent { from, msg: AgentMsg::Submit { rendu } } => self.offer_rendu(&from, rendu, now),
             ToConsole::FromAgent { from, msg: AgentMsg::Answer { poll, choices } } => self.answer_poll(&from, &poll, choices, now),
             ToConsole::FromAgent { from, msg: AgentMsg::Say { session, id, text } } => self.student_says(&from, &session, id, text, now),
+            ToConsole::FromAgent { from, msg: AgentMsg::Alert { to, alert } } => self.vigil_alert(&from, &to, alert, now),
             ToConsole::Refused { peer, reason } => {
                 self.refused.push_front(format!("{peer} : {reason}"));
                 self.refused.truncate(10);
@@ -647,8 +667,13 @@ impl Engine {
         if let Some(e) = self.alerts.iter_mut().find(|e| e.member == member && e.lost == Some(None)) {
             e.lost = Some(Some(now));
         }
-        self.online.insert(member.clone(), Online { presence: a, session: None, screen: ScreenState::Off, web: WebState::Off, help: None, share: ShareState::Off, game: None });
+        self.online.insert(member.clone(), Online { presence: a, session: None, screen: ScreenState::Off, web: WebState::Off, help: None, share: ShareState::Off, game: None, vigil: None });
         self.help_sent.remove(&member);
+        // Le module de vigilance activé (SENS-12), d'abord : le poste sait à
+        // qui envoyer ses alertes avant la séance.
+        if self.vigil.is_some() {
+            self.send_vigil(Some(std::slice::from_ref(&member)));
+        }
         if in_room {
             let to = Target::Members(vec![member.clone()]);
             self.send_session(to.clone(), now);
@@ -1476,6 +1501,8 @@ impl Engine {
                     .collect()
             }),
             console_update: self.self_update_view(),
+            vigil: self.rights().contains(&Right::Establishment).then(|| self.vigil_view()),
+            vigil_alerts: self.vigil_alerts_view(),
         }
     }
 }
@@ -1594,7 +1621,7 @@ mod tests {
     }
 
     pub(super) fn status(e: &mut Engine, member: &str, session: Option<&str>) {
-        let msg = AgentMsg::Status { session: session.map(Into::into), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game: None };
+        let msg = AgentMsg::Status { session: session.map(Into::into), screen: ScreenState::Off, web: WebState::Off, tp: None, files: vec![], help: None, share: ShareState::Off, game: None, vigil: None };
         e.handle(ToConsole::FromAgent { from: member.into(), msg }, T0);
     }
 
@@ -1849,7 +1876,7 @@ mod tests {
         let sid = in_session(&mut e, &["a", "b"]);
         e.set_web(&[], Some(WebPolicy::All), T0).unwrap();
         e.take_notices();
-        let msg = AgentMsg::Status { session: Some(sid), screen: ScreenState::Off, web: WebState::Escaped, tp: None, files: vec![], help: None, share: ShareState::Off, game: None };
+        let msg = AgentMsg::Status { session: Some(sid), screen: ScreenState::Off, web: WebState::Escaped, tp: None, files: vec![], help: None, share: ShareState::Off, game: None, vigil: None };
         e.handle(ToConsole::FromAgent { from: "a".into(), msg }, T0);
         assert_eq!(e.take_notices()[0].text, "Poste 01 : sorti du filtrage web");
         e.handle(ToConsole::Offline { member: "b".into() }, T0);

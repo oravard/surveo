@@ -34,3 +34,11 @@ surveo-identity.workspace = true
 surveo-net.workspace = true
 surveo-platform.workspace = true
 surveo-update.workspace = true
+# Détection de harcèlement et de détresse (SPEC.md, 5.4 ; IMPL.md, 5.1 et
+# 5.3) : ONNX Runtime chargé depuis le module, à la première séance qui en a
+# besoin ; découpage en mots en Rust pur, sans code C à compiler pour Windows.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }

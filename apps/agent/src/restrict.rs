@@ -97,6 +97,9 @@ fn blocked_notifier(ui: Arc<dyn Ui>, teacher: String) -> OnBlocked {
     })
 }
 
+/// Ligne de l'indicateur pendant l'analyse des textes (SPEC.md, SENS-16).
+pub const VIGIL_LINE: &str = "Ce que vous écrivez est analysé sur ce poste, sans être transmis ni gardé.";
+
 /// Ce que l'indicateur de séance dit des restrictions en cours (MAIT-1).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RestrictionsView {
@@ -126,6 +129,8 @@ pub struct Restrictor {
     /// La séance demande le repérage des jeux (CLASS-9) ; l'indicateur le
     /// dit tant qu'il a lieu (CLASS-11).
     games: bool,
+    /// L'analyse des textes a lieu (SENS-16).
+    vigil: bool,
     view: RestrictionsView,
 }
 
@@ -149,6 +154,7 @@ impl Restrictor {
             closing: HashMap::new(),
             notified: HashMap::new(),
             games: false,
+            vigil: false,
             view: RestrictionsView::default(),
         }
     }
@@ -190,6 +196,21 @@ impl Restrictor {
         self.games && self.wanted.exam.is_none()
     }
 
+    /// Mode examen en cours : aucune analyse par l'IA (IA-4).
+    pub fn exam_active(&self) -> bool {
+        self.wanted.exam.is_some()
+    }
+
+    /// L'analyse des textes a lieu ou cesse : l'indicateur le dit
+    /// (SENS-16).
+    pub fn set_vigil(&mut self, on: bool) {
+        if on != self.vigil {
+            self.vigil = on;
+            let exam_end = self.view.exam_ends_at_ms;
+            self.show(exam_end);
+        }
+    }
+
     /// Sites ouverts, que voit le filtrage web quand il est en place
     /// (CLASS-5).
     pub fn open_sites(&self) -> Vec<String> {
@@ -199,6 +220,7 @@ impl Restrictor {
     /// Lève tout : fin de la séance, ou démarrage (RESTR-1, RESTR-3).
     pub fn clear(&mut self) {
         self.games = false;
+        self.vigil = false;
         self.wanted = Restrictions::default();
         self.exam_deadline = None;
         for e in self.sync() {
@@ -379,6 +401,9 @@ impl Restrictor {
         }
         if self.games_active() {
             items.push("Les jeux ouverts sont signalés à l'enseignant.".into());
+        }
+        if self.vigil && self.wanted.exam.is_none() {
+            items.push(VIGIL_LINE.into());
         }
         let exam_ends_at_ms = match (self.wanted.exam.is_some(), exam_end) {
             (true, Some(t)) => Some(t),
